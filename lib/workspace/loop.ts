@@ -1,4 +1,4 @@
-import { and, asc, cosineDistance, eq, ilike, inArray, isNotNull, or, sql, type AnyColumn } from "drizzle-orm";
+import { and, cosineDistance, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { trace } from "@opentelemetry/api";
 import { getPack } from "@/domain-packs";
 import { db, schema } from "@/lib/db";
@@ -6,17 +6,27 @@ import { chat, chatStream, embed } from "@/lib/llm";
 import { orderForContext, plan, type RequiredItem } from "@/lib/memory";
 import {
   buildRequiredItem,
-  cardPassagesFor,
   contextPassageIdsForItems,
   loadWorkingSet,
   persistPlan,
   relevanceForItems,
-  renderWorkSummary,
-  workSummaries,
+  renderWorkingSetItem,
 } from "./memoryStore";
+import {
+  completedExchanges,
+  HISTORY_EXCHANGES,
+  renderHistory,
+  resolveSearchText,
+} from "./history";
+import { keywordPassages, lexicalShortlist } from "./lexicalSearch";
 import { citationsInContext, parseRouterPicks, stripProvenanceMarkers } from "./provenance";
 import { interruptsEnabled, resolveSettings } from "./settings";
-import { planSynthesisPrompt, type ContextBlock } from "./promptBudget";
+import {
+  leftOutMessage,
+  leftOutTitles,
+  planSynthesisPrompt,
+  type ContextBlock,
+} from "./promptBudget";
 
 /**
  * The per-message conversation loop (§11):
@@ -55,60 +65,9 @@ const RETRIEVAL_TOP_K = 6;
 // work" index it replaced grew linearly with the shelf.
 const CARD_SHORTLIST = 12;
 const WORK_SHORTLIST = 6;
-
-/** A bounded lexical candidate query when local embeddings are unavailable. */
-async function lexicalShortlistCandidates(input: {
-  packId: string;
-  message: string;
-}): Promise<{
-  cards: Array<{ id: string; title: string; authorScope: string[] }>;
-  works: Array<{ id: string; title: string; author: string }>;
-}> {
-  // Keep the query deliberately small and deterministic. This is a candidate
-  // generator, not answer retrieval; the router still decides among these.
-  const terms = [...new Set(input.message.toLowerCase().match(/[a-z]{4,}/g) ?? [])]
-    .sort((a, b) => b.length - a.length)
-    .slice(0, 4);
-  if (terms.length === 0) return { cards: [], works: [] };
-
-  const matches = (column: AnyColumn) =>
-    or(...terms.map((term) => ilike(column, `%${term}%`)));
-  const [cards, works] = await Promise.all([
-    db
-      .select({
-        id: schema.conceptCards.id,
-        title: schema.conceptCards.title,
-        authorScope: schema.conceptCards.authorScope,
-      })
-      .from(schema.conceptCards)
-      .where(
-        and(
-          eq(schema.conceptCards.packId, input.packId),
-          or(matches(schema.conceptCards.title), matches(schema.conceptCards.body)),
-        ),
-      )
-      .limit(CARD_SHORTLIST),
-    db
-      .select({
-        id: schema.works.id,
-        title: schema.works.title,
-        author: schema.works.author,
-      })
-      .from(schema.works)
-      .innerJoin(schema.passages, eq(schema.passages.workId, schema.works.id))
-      .innerJoin(schema.summaries, eq(schema.summaries.passageId, schema.passages.id))
-      .where(
-        and(
-          eq(schema.works.packId, input.packId),
-          eq(schema.works.status, "ingested"),
-          matches(schema.summaries.text),
-        ),
-      )
-      .groupBy(schema.works.id, schema.works.title, schema.works.author)
-      .limit(WORK_SHORTLIST),
-  ]);
-  return { cards, works };
-}
+// Without embeddings the shortlist is a keyword guess, so the router gets more
+// card titles to choose from. They are one short line each.
+const LEXICAL_CARD_SHORTLIST = 20;
 
 /** Timeline rows (§14): meaningful loop steps mirror into `events`. */
 async function emitTimelineEvent(
@@ -189,6 +148,9 @@ async function routeMessage(input: {
   packId: string;
   workspaceId: string;
   message: string;
+  /** The question before this one, so "which of these" can be resolved. */
+  previousQuestion: string | null;
+  searchText: string;
   queryVec: number[] | null;
 }): Promise<Array<{ type: "card" | "work"; id: string }>> {
   // Stage 1: embedding shortlist (scalable). Stage 2: the LLM picks from it.
@@ -198,11 +160,14 @@ async function routeMessage(input: {
     packId: input.packId,
     queryVec: input.queryVec,
   });
-  const lexical = shortlist
-    ? null
-    : await lexicalShortlistCandidates({ packId: input.packId, message: input.message });
-  const cards = shortlist?.cards ?? lexical!.cards;
-  const works = shortlist?.works ?? lexical!.works;
+  const { cards, works } =
+    shortlist ??
+    (await lexicalShortlist({
+      packId: input.packId,
+      text: input.searchText,
+      cardLimit: LEXICAL_CARD_SHORTLIST,
+      workLimit: WORK_SHORTLIST,
+    }));
 
   const index = [
     "CONCEPT CARDS:",
@@ -217,7 +182,11 @@ async function routeMessage(input: {
       `at most ${ROUTER_PICK_CAP}, fewer is better. Prefer cards over whole works. ` +
       'Reply with strict JSON only: {"items":[{"type":"card"|"work","id":"<id from the index>"}]}. ' +
       'If nothing in the index covers the question, reply {"items":[]}.',
-    prompt: `${index}\n\nQuestion: ${input.message}`,
+    prompt: [
+      `${index}\n`,
+      ...(input.previousQuestion ? [`Previous question: ${input.previousQuestion}`] : []),
+      `Question: ${input.message}`,
+    ].join("\n"),
     json: true,
     // gpt-oss-20b is a reasoning model — it spends tokens on hidden
     // reasoning before emitting the JSON answer. At 300 this reliably
@@ -237,127 +206,42 @@ async function routeMessage(input: {
 
 /**
  * §11.4 retrieval fallback — no card coverage. pgvector over summaries when
- * embeddings + the local embed model exist; otherwise a keyword scan over
- * summaries so answers stay grounded even before embeddings are backfilled.
+ * embeddings + the local embed model exist; otherwise a ranked keyword search
+ * so answers stay grounded even before embeddings are backfilled.
  */
 async function retrievalFallback(input: {
   packId: string;
-  message: string;
+  searchText: string;
+  queryVec: number[] | null;
 }): Promise<string[]> {
   // Scope everything to the workspace's pack — the eval harness
   // (eval/retrieval.ts) caught the unscoped version pulling the *other*
   // pack's passages into a philosophy answer's top-K.
-  const embedded = await db
-    .select({ id: schema.passages.id })
-    .from(schema.passages)
-    .innerJoin(schema.works, eq(schema.works.id, schema.passages.workId))
-    .where(
-      and(
-        eq(schema.works.packId, input.packId),
-        isNotNull(schema.passages.embedding),
-      ),
-    )
-    .limit(1);
-
-  if (embedded.length > 0) {
-    const queryVec = (await embed([input.message]))?.[0];
-    if (queryVec) {
-      const rows = await db
-        .select({ passageId: schema.summaries.passageId })
-        .from(schema.summaries)
-        .innerJoin(
-          schema.passages,
-          eq(schema.passages.id, schema.summaries.passageId),
-        )
-        .innerJoin(schema.works, eq(schema.works.id, schema.passages.workId))
-        .where(
-          and(
-            eq(schema.works.packId, input.packId),
-            isNotNull(schema.passages.embedding),
-          ),
-        )
-        .orderBy(cosineDistance(schema.passages.embedding, queryVec))
-        .limit(RETRIEVAL_TOP_K);
-      return rows.map((r) => r.passageId);
-    }
-  }
-
-  // keyword fallback: the message's longest words against summary text
-  const words = [...new Set(input.message.toLowerCase().match(/[a-z]{5,}/g) ?? [])]
-    .sort((a, b) => b.length - a.length)
-    .slice(0, 4);
-  if (words.length === 0) return [];
-  const rows = await db
-    .select({ passageId: schema.summaries.passageId })
-    .from(schema.summaries)
-    .innerJoin(
-      schema.passages,
-      eq(schema.passages.id, schema.summaries.passageId),
-    )
-    .innerJoin(schema.works, eq(schema.works.id, schema.passages.workId))
-    .where(
-      and(
-        eq(schema.works.packId, input.packId),
-        or(...words.map((w) => ilike(schema.summaries.text, `%${w}%`))),
-      ),
-    )
-    .orderBy(asc(schema.passages.ordinal))
-    .limit(RETRIEVAL_TOP_K);
-  return rows.map((r) => r.passageId);
-}
-
-/** Render one working-set item into the model context (§10.2 semantics). */
-async function renderItem(item: {
-  itemType: string;
-  itemId: string;
-  state: string;
-  title: string;
-}): Promise<string> {
-  if (item.itemType === "card") {
-    const card = await db.query.conceptCards.findFirst({
-      where: eq(schema.conceptCards.id, item.itemId),
-    });
-    if (!card) return "";
-    if (item.state === "compressed") {
-      return `## Concept card: ${card.title}\n${card.body}`;
-    }
-    const passages = await cardPassagesFor(item.itemId);
-    const passageBlocks = passages.map(
-      (p) => `[p:${p.id}] (${p.author}, ${p.workTitle} §${p.ordinal})\n${p.text}`,
-    );
-    return [`## Concept card: ${card.title}`, card.body, ...passageBlocks].join("\n\n");
-  }
-  if (item.itemType === "passage") {
+  if (input.queryVec) {
     const rows = await db
-      .select({
-        id: schema.passages.id,
-        text: schema.passages.text,
-        ordinal: schema.passages.ordinal,
-        author: schema.works.author,
-        workTitle: schema.works.title,
-      })
-      .from(schema.passages)
+      .select({ passageId: schema.summaries.passageId })
+      .from(schema.summaries)
+      .innerJoin(
+        schema.passages,
+        eq(schema.passages.id, schema.summaries.passageId),
+      )
       .innerJoin(schema.works, eq(schema.works.id, schema.passages.workId))
-      .where(eq(schema.passages.id, item.itemId))
-      .limit(1);
-    const p = rows[0];
-    if (!p) return "";
-    if (item.state === "compressed") {
-      return `[compressed passage: ${p.workTitle} §${p.ordinal}]`;
-    }
-    return `[p:${p.id}] (${p.author}, ${p.workTitle} §${p.ordinal})\n${p.text}`;
+      .where(
+        and(
+          eq(schema.works.packId, input.packId),
+          isNotNull(schema.passages.embedding),
+        ),
+      )
+      .orderBy(cosineDistance(schema.passages.embedding, input.queryVec))
+      .limit(RETRIEVAL_TOP_K);
+    // No rows means that nothing in the pack is embedded yet.
+    if (rows.length > 0) return rows.map((r) => r.passageId);
   }
-  // work_summary
-  const work = await db.query.works.findFirst({
-    where: eq(schema.works.id, item.itemId),
-  });
-  if (!work) return "";
-  const summaries = await workSummaries(item.itemId);
-  return renderWorkSummary({
-    title: work.title,
-    orientationSummary: work.orientationSummary,
-    state: item.state,
-    summaries,
+
+  return await keywordPassages({
+    packId: input.packId,
+    text: input.searchText,
+    limit: RETRIEVAL_TOP_K,
   });
 }
 
@@ -403,17 +287,36 @@ export async function runConversationTurn(input: {
     );
   const currentTurn = Number(priorTurns[0]?.count ?? 0) + 1;
 
+  // Earlier turns settle what a follow-up refers to. Two rows per exchange
+  // would be enough if every question had an answer; read a few more.
+  const recentMessages = await db
+    .select({ role: schema.messages.role, content: schema.messages.content })
+    .from(schema.messages)
+    .where(eq(schema.messages.workspaceId, workspaceId))
+    .orderBy(desc(schema.messages.createdAt))
+    .limit(HISTORY_EXCHANGES * 6);
+  const exchanges = completedExchanges(recentMessages.reverse());
+  const previousQuestion = exchanges.at(-1)?.question ?? null;
+  const searchText = resolveSearchText(message, previousQuestion);
+
   // Embed the question once per turn and reuse the vector for both routing
-  // (the candidate shortlist) and eviction (per-item relevance). Null when
-  // Ollama is unavailable — both consumers degrade to their pre-embedding
-  // behaviour rather than failing the turn.
-  const queryVec = (await embed([message]))?.[0] ?? null;
+  // (the candidate shortlist), retrieval and eviction (per-item relevance).
+  // Null when Ollama is unavailable — each consumer then works without
+  // embeddings rather than failing the turn.
+  const queryVec = (await embed([searchText]))?.[0] ?? null;
 
   // 1. route
   await emit({ type: "status", message: "Consulting the shelf…" });
   let picks: Array<{ type: "card" | "work"; id: string }> = [];
   try {
-    picks = await routeMessage({ packId: workspace.packId, workspaceId, message, queryVec });
+    picks = await routeMessage({
+      packId: workspace.packId,
+      workspaceId,
+      message,
+      previousQuestion,
+      searchText,
+      queryVec,
+    });
   } catch (err) {
     // Falls back to retrieval, same as a legitimate "nothing matched" —
     // but log server-side so a real router outage is diagnosable instead
@@ -435,7 +338,11 @@ export async function runConversationTurn(input: {
   let retrieved = false;
   if (required.length === 0) {
     const retrievalStartedAt = performance.now();
-    const passageIds = await retrievalFallback({ packId: workspace.packId, message });
+    const passageIds = await retrievalFallback({
+      packId: workspace.packId,
+      searchText,
+      queryVec,
+    });
     trace.getActiveSpan()?.setAttribute(
       "retrieval.latency_ms",
       performance.now() - retrievalStartedAt,
@@ -538,7 +445,7 @@ export async function runConversationTurn(input: {
   const ordered = orderForContext(planned.nextSet);
   const renderedItems: Array<{ item: (typeof ordered)[number]; block: ContextBlock }> = [];
   for (const item of ordered) {
-    const text = await renderItem(item);
+    const text = await renderWorkingSetItem(item);
     if (text) {
       renderedItems.push({
         item,
@@ -552,6 +459,7 @@ export async function runConversationTurn(input: {
   const promptPlan = planSynthesisPrompt({
     system: pack.prompts.answerSystem,
     question: message,
+    history: renderHistory(exchanges),
     blocks: renderedItems.map((entry) => entry.block),
     detailedEvidenceBudgetTokens: settings.tokenBudget,
   });
@@ -559,6 +467,12 @@ export async function runConversationTurn(input: {
   const contextPassageIds = await contextPassageIdsForItems(
     renderedItems.filter((entry) => selectedBlocks.has(entry.block)).map((entry) => entry.item),
   );
+  const leftOut = leftOutTitles(renderedItems, promptPlan.blocks);
+  if (leftOut.length > 0) {
+    const note = leftOutMessage(leftOut);
+    await emitTimelineEvent(workspaceId, "left_out", note);
+    await emit({ type: "status", message: note });
+  }
   const prompt = promptPlan.prompt;
   // This is a preflight observability value. The provider's input-token count
   // is recorded by chatStream and is the billable/authoritative measurement.

@@ -2,7 +2,7 @@
  * Retrieval quality eval (offline) — keyword vs. semantic, on a golden set.
  *
  * Commonplace's §11.4 fallback retrieves passages two ways: a pgvector cosine
- * scan when embeddings exist, a keyword ILIKE scan when they don't. This eval
+ * scan when embeddings exist, a ranked keyword search when they don't. This eval
  * runs BOTH over the same golden questions (eval/golden.ts) and scores whether
  * each surfaces the author a good answer needs — turning "embeddings help" into
  * a number, and giving a regression net for future retrieval changes (prompt
@@ -11,11 +11,12 @@
  *   pnpm tsx eval/retrieval.ts          # top-K = 6 (matches loop.ts)
  *   pnpm tsx eval/retrieval.ts 10       # override K
  *
- * The two retrieval functions below MIRROR lib/workspace/loop.ts's
- * retrievalFallback deliberately — both branches pack-scoped. (The first run
- * of this eval caught the semantic branch missing its pack filter: on a
- * two-pack DB the other pack's passages contaminated the top-K. Fixed in
- * loop.ts; keep these mirrors in lockstep with any future retrieval change.)
+ * The keyword arm calls the app's own keywordPassages. The semantic function
+ * below MIRRORS lib/workspace/loop.ts's retrievalFallback deliberately — both
+ * are pack-scoped. (The first run of this eval caught the semantic branch
+ * missing its pack filter: on a two-pack DB the other pack's passages
+ * contaminated the top-K. Fixed in loop.ts; keep the mirror in lockstep with
+ * any future retrieval change.)
  *
  * Metrics per mode:
  *   hit@K       fraction of questions with ≥1 expected author in the top K
@@ -37,16 +38,14 @@ try {
 
 import {
   and,
-  asc,
   cosineDistance,
   eq,
-  ilike,
   inArray,
   isNotNull,
-  or,
 } from "drizzle-orm";
 import { db, schema } from "../lib/db";
 import { embed } from "../lib/llm";
+import { keywordPassages } from "../lib/workspace/lexicalSearch";
 import { GOLDEN, type GoldenItem } from "./golden";
 
 const DEFAULT_TOP_K = 6;
@@ -67,28 +66,6 @@ async function retrieveSemantic(packId: string, message: string, k: number): Pro
       ),
     )
     .orderBy(cosineDistance(schema.passages.embedding, queryVec))
-    .limit(k);
-  return rows.map((r) => r.passageId);
-}
-
-/** Mirror of loop.ts retrievalFallback, keyword branch. Pack-filtered. */
-async function retrieveKeyword(packId: string, message: string, k: number): Promise<string[]> {
-  const words = [...new Set(message.toLowerCase().match(/[a-z]{5,}/g) ?? [])]
-    .sort((a, b) => b.length - a.length)
-    .slice(0, 4);
-  if (words.length === 0) return [];
-  const rows = await db
-    .select({ passageId: schema.summaries.passageId })
-    .from(schema.summaries)
-    .innerJoin(schema.passages, eq(schema.passages.id, schema.summaries.passageId))
-    .innerJoin(schema.works, eq(schema.works.id, schema.passages.workId))
-    .where(
-      and(
-        eq(schema.works.packId, packId),
-        or(...words.map((w) => ilike(schema.summaries.text, `%${w}%`))),
-      ),
-    )
-    .orderBy(asc(schema.passages.ordinal))
     .limit(k);
   return rows.map((r) => r.passageId);
 }
@@ -203,7 +180,7 @@ async function main() {
   };
 
   for (const item of GOLDEN) {
-    const kwIds = await retrieveKeyword(item.pack, item.question, k);
+    const kwIds = await keywordPassages({ packId: item.pack, text: item.question, limit: k });
     const seIds = await retrieveSemantic(item.pack, item.question, k);
     const kwScore = await runMode(item, kwIds);
     const seScore = await runMode(item, seIds);

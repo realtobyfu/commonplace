@@ -126,3 +126,33 @@ The spec's plan was ~10 candidates with a swap before any demo; Tobias
 elected to keep the draft, which survived the whole build (it held through
 the corpus rebalance that restored the sixth thinker, and it's what every
 philosophy workspace row already carries). No config or data change needed.
+
+## Working notes 2026-12: sources reaching the prompt (not yet reviewed by Tobias)
+
+- **A long work is sampled evenly.** A hydrated work used to contribute its
+  first 40 section summaries, so *The Republic* (198 sections) never got past
+  its opening. It now contributes 40 sections spread from the first to the
+  last. The cap stays at 40, so cost is about the same. What is lost: 40
+  consecutive sections follow an argument more closely than 40 spread ones.
+  The work overlay now lists every section; the memory-card drill-down still
+  shows only what is in context.
+- **Keyword search is ranked.** Without an embedding model, routing searched
+  for the four longest words of the question and took matches in no particular
+  order. It now drops question words, matches authors and titles as well as
+  summaries, and orders by how much matches. Retrieval uses the same terms.
+  The router is offered up to 20 cards, because it sees only their titles.
+  `eval/retrieval.ts` calls the same function.
+- **A follow-up can see the question before it.** Up to two earlier exchanges
+  go into the prompt after working memory, marked as context and not as
+  evidence, under 1,500 tokens in total. A question that points back ("which
+  of these") or has fewer than two content words is searched for together with
+  the question before it. A first question produces the same prompt as before.
+- **One token counter.** The planner now counts the exact block that goes into
+  the prompt, with the counter that the prompt budget uses. Items cost about
+  17% more than under the old estimate, so the same budget holds a little
+  less, and an ask-before-loading threshold is reached a little sooner. An
+  item that still does not fit is named in the activity timeline.
+- **Not tested:** whether answers are better. No model key was available, so
+  only the selection was checked, on the real corpus with the opening of each
+  passage standing in for its summary. Answers already stored do not change
+  until the question is asked again.

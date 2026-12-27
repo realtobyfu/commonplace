@@ -1,6 +1,5 @@
 import { and, asc, cosineDistance, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
-import { estimateTokens } from "@/lib/chunking";
 import { chooseDiverseCardMatches } from "@/lib/conceptCards";
 import {
   currentTokenCost,
@@ -10,12 +9,15 @@ import {
   type RequiredItem,
   type WorkingMemoryItem,
 } from "@/lib/memory";
+import { countPromptTokens } from "./promptBudget";
+import { renderCard, renderPassage, renderWorkSummary } from "./renderItem";
+import { evenlySpacedIndices } from "./sampling";
 
 /**
  * Persistence adapter between lib/memory's pure items and the
- * working_memory_items / memory_ops tables. Token costs are recomputed from
- * content on load rather than trusted from the row, so a card whose body
- * changed re-costs correctly; `last_touched_turn` carries the pure module's
+ * working_memory_items / memory_ops tables. Token costs are recomputed on load
+ * from the exact block the prompt will carry (renderItem.ts), rather than
+ * trusted from the row, so a card whose body changed re-costs correctly; `last_touched_turn` carries the pure module's
  * monotonic clock.
  */
 
@@ -27,46 +29,16 @@ interface ItemContent {
   compressedTokenCost: number;
 }
 
-/** The exact compact representation used for a compressed work in a prompt. */
-export function renderCompressedWorkSummary(input: {
-  title: string;
-  orientationSummary: string | null;
-}): string {
-  return [
-    `## About ${input.title}`,
-    input.orientationSummary ??
-      "Orientation unavailable — hydrate this work to inspect its section summaries.",
-  ].join("\n");
-}
-
-export function renderWorkSummary(input: {
-  title: string;
-  orientationSummary: string | null;
-  state: string;
-  summaries: Array<{ passageId: string; ordinal: number; text: string }>;
-}): string {
-  if (input.state === "compressed") {
-    return renderCompressedWorkSummary(input);
-  }
-  const lines = input.summaries.map((s) => `[p:${s.passageId}] §${s.ordinal}: ${s.text}`);
-  return [`## About ${input.title}`, ...lines].join("\n");
-}
-
 async function cardContent(cardId: string): Promise<ItemContent | null> {
   const card = await db.query.conceptCards.findFirst({
     where: eq(schema.conceptCards.id, cardId),
   });
   if (!card) return null;
-  const passages = await cardPassagesFor(cardId);
-  const bodyTokens = estimateTokens(card.body);
-  const passageTokens = passages.reduce(
-    (sum, p) => sum + estimateTokens(p.text),
-    0,
-  );
+  const source = { title: card.title, body: card.body, passages: await cardPassagesFor(cardId) };
   return {
     title: card.title,
-    hydratedTokenCost: bodyTokens + passageTokens,
-    compressedTokenCost: bodyTokens,
+    hydratedTokenCost: countPromptTokens(renderCard({ ...source, state: "hydrated" })),
+    compressedTokenCost: countPromptTokens(renderCard({ ...source, state: "compressed" })),
   };
 }
 
@@ -108,30 +80,36 @@ export async function cardPassagesFor(cardId: string) {
 }
 
 async function passageContent(passageId: string): Promise<ItemContent | null> {
-  const row = await db
+  const passage = await passageSource(passageId);
+  if (!passage) return null;
+  return {
+    title: `${passage.workTitle} §${passage.ordinal}`,
+    hydratedTokenCost: countPromptTokens(renderPassage(passage, "hydrated")),
+    compressedTokenCost: countPromptTokens(renderPassage(passage, "compressed")),
+  };
+}
+
+async function passageSource(passageId: string) {
+  const rows = await db
     .select({
+      id: schema.passages.id,
       text: schema.passages.text,
       ordinal: schema.passages.ordinal,
+      author: schema.works.author,
       workTitle: schema.works.title,
     })
     .from(schema.passages)
     .innerJoin(schema.works, eq(schema.works.id, schema.passages.workId))
     .where(eq(schema.passages.id, passageId))
     .limit(1);
-  const p = row[0];
-  if (!p) return null;
-  const tokens = estimateTokens(p.text);
-  return {
-    title: `${p.workTitle} §${p.ordinal}`,
-    hydratedTokenCost: tokens,
-    compressedTokenCost: Math.min(tokens, 40), // a passage compresses to a stub line
-  };
+  return rows[0] ?? null;
 }
 
-/** Work summaries render as the work's passage summaries (capped). */
+/** At most this many section summaries of one work enter the prompt. */
 const WORK_SUMMARY_CAP = 40;
 
-export async function workSummaries(workId: string) {
+/** Every section summary of a work, in reading order. */
+export async function allWorkSummaries(workId: string) {
   return await db
     .select({
       passageId: schema.summaries.passageId,
@@ -144,8 +122,78 @@ export async function workSummaries(workId: string) {
       eq(schema.passages.id, schema.summaries.passageId),
     )
     .where(eq(schema.passages.workId, workId))
-    .orderBy(asc(schema.passages.ordinal))
-    .limit(WORK_SUMMARY_CAP);
+    .orderBy(asc(schema.passages.ordinal));
+}
+
+/** Ids of a work's summarized passages, in reading order. */
+async function summarizedPassageIds(workId: string): Promise<string[]> {
+  const rows = await db
+    .select({ id: schema.passages.id })
+    .from(schema.passages)
+    .innerJoin(schema.summaries, eq(schema.summaries.passageId, schema.passages.id))
+    .where(eq(schema.passages.workId, workId))
+    .orderBy(asc(schema.passages.ordinal));
+  return rows.map((row) => row.id);
+}
+
+/** How many section summaries a work has, and how many of them fit in context. */
+export async function countWorkSummaries(
+  workId: string,
+): Promise<{ inContext: number; total: number }> {
+  const total = (await summarizedPassageIds(workId)).length;
+  return { inContext: Math.min(total, WORK_SUMMARY_CAP), total };
+}
+
+/**
+ * The section summaries a hydrated work puts in the prompt. A long work is
+ * sampled evenly from first section to last, so the model sees its whole
+ * course and not only its opening.
+ */
+export async function workSummaries(workId: string) {
+  const ids = await summarizedPassageIds(workId);
+  const chosen = evenlySpacedIndices(ids.length, WORK_SUMMARY_CAP).map((i) => ids[i]!);
+  if (chosen.length === 0) return [];
+  return await db
+    .select({
+      passageId: schema.summaries.passageId,
+      text: schema.summaries.text,
+      ordinal: schema.passages.ordinal,
+    })
+    .from(schema.summaries)
+    .innerJoin(
+      schema.passages,
+      eq(schema.passages.id, schema.summaries.passageId),
+    )
+    .where(inArray(schema.summaries.passageId, chosen))
+    .orderBy(asc(schema.passages.ordinal));
+}
+
+/** Render one working-set item into the model context (§10.2 semantics). */
+export async function renderWorkingSetItem(
+  item: Pick<WorkingMemoryItem, "itemType" | "itemId" | "state">,
+): Promise<string> {
+  if (item.itemType === "card") {
+    const card = await db.query.conceptCards.findFirst({
+      where: eq(schema.conceptCards.id, item.itemId),
+    });
+    if (!card) return "";
+    const passages = item.state === "compressed" ? [] : await cardPassagesFor(item.itemId);
+    return renderCard({ title: card.title, body: card.body, state: item.state, passages });
+  }
+  if (item.itemType === "passage") {
+    const passage = await passageSource(item.itemId);
+    return passage ? renderPassage(passage, item.state) : "";
+  }
+  const work = await db.query.works.findFirst({
+    where: eq(schema.works.id, item.itemId),
+  });
+  if (!work) return "";
+  return renderWorkSummary({
+    title: work.title,
+    orientationSummary: work.orientationSummary,
+    state: item.state,
+    summaries: item.state === "compressed" ? [] : await workSummaries(item.itemId),
+  });
 }
 
 /**
@@ -176,24 +224,15 @@ async function workSummaryContent(workId: string): Promise<ItemContent | null> {
     where: eq(schema.works.id, workId),
   });
   if (!work) return null;
-  const summaries = await workSummaries(workId);
-  const hydratedTokenCost = estimateTokens(
-    renderWorkSummary({
-      title: work.title,
-      orientationSummary: work.orientationSummary,
-      state: "hydrated",
-      summaries,
-    }),
-  );
+  const source = {
+    title: work.title,
+    orientationSummary: work.orientationSummary,
+    summaries: await workSummaries(workId),
+  };
   return {
     title: `About ${work.title}`,
-    hydratedTokenCost,
-    compressedTokenCost: estimateTokens(
-      renderCompressedWorkSummary({
-        title: work.title,
-        orientationSummary: work.orientationSummary,
-      }),
-    ),
+    hydratedTokenCost: countPromptTokens(renderWorkSummary({ ...source, state: "hydrated" })),
+    compressedTokenCost: countPromptTokens(renderWorkSummary({ ...source, state: "compressed" })),
   };
 }
 

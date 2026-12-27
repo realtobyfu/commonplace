@@ -46,7 +46,7 @@ export function WorkOverlay({
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/items/work_summary/${workId}/passages`)
+    fetch(`/api/items/work_summary/${workId}/passages?scope=all`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { items: WorkSection[] } | null) => {
         if (!cancelled) setSections(data?.items ?? []);

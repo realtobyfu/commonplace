@@ -30,11 +30,14 @@ export function countPromptTokens(text: string): number {
 export function renderSynthesisPrompt(input: {
   question: string;
   blocks: readonly ContextBlock[];
+  /** Rendered earlier turns (history.ts). Left out entirely when empty. */
+  history?: string;
 }): string {
   return [
     "WORKING MEMORY:",
     input.blocks.map((block) => block.text).join("\n\n---\n\n") || "(empty — say so honestly)",
     "\n===\n",
+    ...(input.history ? [input.history, "\n===\n"] : []),
     `Reader's question: ${input.question}`,
   ].join("\n");
 }
@@ -61,15 +64,17 @@ export function planSynthesisPrompt(input: {
   system: string;
   question: string;
   blocks: readonly ContextBlock[];
+  history?: string;
   detailedEvidenceBudgetTokens: number;
   job?: JobKind;
 }): { prompt: string; blocks: ContextBlock[]; budget: SynthesisBudget } {
+  const { question, history } = input;
   const route = routing[input.job ?? "synthesis"];
   const providerContextTokens = route.contextWindowTokens ?? 32_768;
   const outputReserveTokens = SYNTHESIS_OUTPUT_RESERVE_TOKENS;
   const inputLimitTokens = providerContextTokens - outputReserveTokens;
   const basePromptTokens = countPromptTokens(input.system) + countPromptTokens(
-    renderSynthesisPrompt({ question: input.question, blocks: [] }),
+    renderSynthesisPrompt({ question, history, blocks: [] }),
   );
   const remaining = Math.max(0, inputLimitTokens - basePromptTokens);
   const orientationLimitTokens = Math.min(MAX_ORIENTATION_CONTEXT_TOKENS, remaining);
@@ -92,7 +97,7 @@ export function planSynthesisPrompt(input: {
     // extra block introduces a separator; summing isolated item estimates is
     // not sufficient for a provider-context guarantee.
     const candidate = [...selected, block];
-    const candidatePrompt = renderSynthesisPrompt({ question: input.question, blocks: candidate });
+    const candidatePrompt = renderSynthesisPrompt({ question, history, blocks: candidate });
     if (countPromptTokens(input.system) + countPromptTokens(candidatePrompt) > inputLimitTokens) {
       continue;
     }
@@ -101,7 +106,7 @@ export function planSynthesisPrompt(input: {
     selected.push(block);
   }
 
-  const prompt = renderSynthesisPrompt({ question: input.question, blocks: selected });
+  const prompt = renderSynthesisPrompt({ question, history, blocks: selected });
   const renderedInputTokens = countPromptTokens(input.system) + countPromptTokens(prompt);
   if (renderedInputTokens > inputLimitTokens) {
     // This can only happen when the configured system prompt/question itself
@@ -124,4 +129,24 @@ export function planSynthesisPrompt(input: {
       renderedInputTokens,
     },
   };
+}
+
+/**
+ * Titles of hydrated items that did not fit the prompt. The panel shows them
+ * as held, so the reader has to be told that this answer did not use them.
+ */
+export function leftOutTitles(
+  entries: ReadonlyArray<{ item: { title: string }; block: ContextBlock }>,
+  selected: readonly ContextBlock[],
+): string[] {
+  const sent = new Set(selected);
+  return entries
+    .filter(({ block }) => block.kind === "evidence" && !sent.has(block))
+    .map(({ item }) => item.title);
+}
+
+export function leftOutMessage(titles: readonly string[]): string {
+  const names = titles.map((title) => `*${title}*`).join(", ");
+  const pronoun = titles.length === 1 ? "It" : "They";
+  return `Held but not read this time: ${names}. ${pronoun} did not fit the budget.`;
 }
