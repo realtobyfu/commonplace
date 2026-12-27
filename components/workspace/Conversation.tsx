@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { MAX_QUESTION_CHARS } from "@/lib/limits";
+import { stripProvenanceMarkers } from "@/lib/workspace/provenance";
 import { stripSummaryPreamble } from "@/lib/workspace/summaryText";
 import type { QuoteCheck } from "@/lib/workspace/quotes";
 import { QuoteChecks } from "./QuoteChecks";
@@ -431,9 +432,11 @@ export function Conversation({
                   />
                   {!m.streaming && !m.failure && m.content.trim() !== "" && (
                     <>
-                      {m.provenance.length === 0 && (
-                        <p className="mt-3 text-[12px] text-ink-faint">No passages cited.</p>
-                      )}
+                      {/* The oldest answers cite inline without stored sources. */}
+                      {m.provenance.length === 0 &&
+                        stripProvenanceMarkers(m.content).passageIds.length === 0 && (
+                          <p className="mt-3 text-[12px] text-ink-faint">No passages cited.</p>
+                        )}
                       <QuoteChecks checks={quotes[m.id] ?? []} onOpenPassage={onChipClick} />
                     </>
                   )}

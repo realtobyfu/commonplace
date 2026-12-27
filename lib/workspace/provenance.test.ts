@@ -102,6 +102,9 @@ describe("normalizeProvenanceMarkers", () => {
     ["a well-formed marker", `[[p:${ID_B.toUpperCase()}]]`],
     ["a bare id", `[[${ID_B}]]`],
     ["a section segment", `[[p:${ID_B}]§12]`],
+    ["a section segment after a space", `[[p:${ID_B}] §12]`],
+    ["the form used in working memory", `[p:${ID_B}]`],
+    ["fullwidth brackets around an id", `【p:${ID_B}】`],
   ])("keeps %s in one shape", (_name, marker) => {
     expect(normalize(`Forms ground judgment ${marker}.`)).toBe(
       `Forms ground judgment [[p:${ID_B}]].`,
@@ -123,6 +126,30 @@ describe("normalizeProvenanceMarkers", () => {
     expect(
       normalize(`One [[p:${ID_A}]], [[p:${ID_A}]] [[p:11]], [[p:${ID_B}]]. Two [[p:${ID_A}]].`),
     ).toBe(`One [[p:${ID_A}]] [[p:${ID_B}]]. Two [[p:${ID_A}]].`);
+  });
+
+  it("splits a marker that names several passages", () => {
+    expect(normalize(`One [[p:${ID_A}, p:${ID_B}]].`)).toBe(`One [[p:${ID_A}]] [[p:${ID_B}]].`);
+    expect(normalize(`One [[p:${ID_A}, p:${ID_B}]].`, [ID_B])).toBe(`One [[p:${ID_B}]].`);
+  });
+
+  it("leaves code and nested lists as written", () => {
+    const text = [
+      "Use `[[Int]]`, `a  b`:",
+      "```swift",
+      "func f() {",
+      "    let grid: [[Int]] = []",
+      "}",
+      "```",
+      "- one",
+      "  - two",
+    ].join("\n");
+    expect(normalize(text)).toBe(text);
+    expect(stripProvenanceMarkers(text).clean).toBe(text);
+  });
+
+  it("does not make up an id from a longer one", () => {
+    expect(normalize(`One [[p:99${ID_A}]].`)).toBe("One.");
   });
 
   it("drops a marker that the answer ended inside", () => {

@@ -18,8 +18,8 @@ import { evenlySpacedIndices } from "./sampling";
  * Persistence adapter between lib/memory's pure items and the
  * working_memory_items / memory_ops tables. Token costs are recomputed on load
  * from the exact block the prompt will carry (renderItem.ts), rather than
- * trusted from the row, so a card whose body changed re-costs correctly; `last_touched_turn` carries the pure module's
- * monotonic clock.
+ * trusted from the row, so a card whose body changed re-costs correctly;
+ * `last_touched_turn` carries the pure module's monotonic clock.
  */
 
 /** At most this many passages of one card enter the prompt. */

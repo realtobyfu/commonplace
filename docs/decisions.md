@@ -172,7 +172,14 @@ It finds 10 of 31.
 - **Citations stay in the sentence.** They were removed when an answer finished,
   which left only a list of sources at the end. The stored answer now keeps
   `[[p:uuid]]` where the model put it, for passages that were in memory only.
-  Other markers are still removed. Older answers have none and look as before.
+  Other markers are still removed. Most older answers have none and look as
+  before. The first stored Swift answer still held 11 in a form the page did not
+  recognise, `[[p:uuid] §0]`, and showed the raw ids. One pattern now covers the
+  stored text and the page, and those show as chips. That answer predates the
+  record of what was in memory, so its citations were never checked against it.
+- **Code in an answer is left alone.** Cleaning up markers also removed `[[Int]]`
+  and all indentation from Swift code. Code is now skipped, by the quotation
+  check too, and fenced code is shown as a block.
 - **Quotations are checked without a model.** Each is searched for word for word
   in the passages, then in the summaries and cards. The result is one line under
   the answer. The answer itself is not changed or hidden, so a reader sees both.

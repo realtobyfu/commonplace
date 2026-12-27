@@ -1,30 +1,54 @@
 /**
  * Provenance markers (§11 steps 3–4). The synthesis prompt instructs the
- * model to append [[p:PASSAGE_ID]] after grounded claims. Verified live
- * against gpt-oss-120b: it reliably wraps the id in double brackets but
- * regularly drops the literal "p:" prefix ([[UUID]] instead of
- * [[p:UUID]]) — the "p:" is optional here so both forms strip cleanly
- * rather than leaking raw brackets into the answer and silently losing
- * every citation.
+ * model to append [[p:PASSAGE_ID]] after grounded claims. gpt-oss-120b often
+ * writes something close to that instead. Every shape is matched here, for the
+ * stored text and for the page, so that no raw id reaches the reader.
  */
 
-const MARKER_RE = /\[\[(?:p:)?([0-9a-f-]{36})\]\]/gi;
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
-const UUID_RE =
-  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+/**
+ * Any citation attempt, usable or not. Seen in live answers:
+ *   [[p:UUID]]  [[UUID]]  [[p:UUID]§0]  [[p:UUID] §0]  [[p:11]]  【p:30】
+ * Also [p:UUID], the form that working memory itself uses, and several ids in
+ * one marker. No class crosses a bracket, so surrounding prose is safe.
+ */
+export const CITATION_RE = new RegExp(
+  [
+    String.raw`\[\[[^[\]]{1,200}\](?:\s*§\s*\d+\]|§\d+|\])?`,
+    String.raw`\[p:\s*${UUID}[^[\]]{0,160}\]`,
+    String.raw`【\s*p:[^】]{0,200}】`,
+    String.raw`【\s*${UUID}[^】]{0,40}】`,
+  ].join("|"),
+  "gi",
+);
 
-// Defensive second pass: the model improvises citation shapes that still
-// leak brackets into the prose. Seen live from gpt-oss-120b: ASCII
-// short-ordinal ([[p:11]]), fullwidth brackets with an ordinal (【p:30】),
-// and single-closing-bracket-plus-section shapes ([[p:UUID]§0],
-// [[UUID]§12]). Any "[[…" attempt — with or without the p: prefix —
-// followed by up to 60 non-bracket chars, one or two closing brackets and
-// an optional §N segment is removed. The character class can't cross a
-// bracket, so the pass can't greedily eat surrounding prose; it runs AFTER
-// the well-formed MARKER_RE pass so real [[p:UUID]] citations are always
-// captured first.
-const MALFORMED_MARKER_RE =
-  /\[\[(?:p:)?[^[\]]{1,60}\](?:§\d+)?\]?|【\s*p:[^】]{0,40}】/gi;
+/** The passage ids in one marker. Ordinals and cut-off ids give none. */
+export function citationIds(marker: string): string[] {
+  const ids = marker.match(new RegExp(String.raw`\b${UUID}\b`, "gi")) ?? [];
+  return [...new Set(ids.map((id) => id.toLowerCase()))];
+}
+
+// Code is not prose: `[[Int]]` is a Swift type, and indentation matters.
+const CODE_RE = /```[\s\S]*?(?:```|$)|`[^`\n]+`/g;
+
+/** Rewrite the prose of an answer and leave its code as it is. */
+function outsideCode(text: string, rewrite: (prose: string) => string): string {
+  const code: string[] = [];
+  const held = text
+    .replace(/[\uE002\uE003]/g, "")
+    .replace(CODE_RE, (part) => `\uE002${code.push(part) - 1}\uE003`);
+  return rewrite(held).replace(/\uE002(\d+)\uE003/g, (_match, i: string) => code[Number(i)] ?? "");
+}
+
+/** Removing a marker can leave a space or a separating comma behind. */
+function repairSpacing(text: string): string {
+  return text
+    .replace(/[ \t]+([.,;:!?])/g, "$1")
+    .replace(/,\s*(?=[.,;:!?]|$)/g, "")
+    .replace(/(\S)[ \t]{2,}/g, "$1 ") // not at a line's start: that is a nested list
+    .trim();
+}
 
 export interface StrippedProvenance {
   clean: string;
@@ -32,36 +56,16 @@ export interface StrippedProvenance {
 }
 
 export function stripProvenanceMarkers(text: string): StrippedProvenance {
-  const passageIds: string[] = [];
-  const seen = new Set<string>();
-  const clean = text
-    .replace(MARKER_RE, (_match, id: string) => {
-      const lower = id.toLowerCase();
-      if (!seen.has(lower)) {
-        seen.add(lower);
-        passageIds.push(lower);
-      }
-      return "";
-    })
-    .replace(MALFORMED_MARKER_RE, (match) => {
-      // A malformed shape can still smuggle a real citation ([[UUID]§12]):
-      // rescue the full UUID so the botched brackets don't cost the reader
-      // the source chip. Truncated/ordinal ids simply strip.
-      const uuid = match.match(UUID_RE);
-      if (uuid) {
-        const lower = uuid[0].toLowerCase();
-        if (!seen.has(lower)) {
-          seen.add(lower);
-          passageIds.push(lower);
-        }
-      }
-      return "";
-    })
-    .replace(/[ \t]+([.,;:!?])/g, "$1") // marker removal can orphan a space
-    .replace(/,\s*(?=[.,;:!?]|$)/g, "") // or an orphaned separator comma (multiple citations were comma-joined)
-    .replace(/[ \t]{2,}/g, " ")
-    .trim();
-  return { clean, passageIds };
+  const passageIds = new Set<string>();
+  const clean = outsideCode(text, (prose) =>
+    repairSpacing(
+      prose.replace(CITATION_RE, (marker) => {
+        for (const id of citationIds(marker)) passageIds.add(id);
+        return "";
+      }),
+    ),
+  );
+  return { clean, passageIds: [...passageIds] };
 }
 
 // A marker the model was still writing when its answer was cut off.
@@ -81,23 +85,21 @@ export function normalizeProvenanceMarkers(
   allowedIds: Iterable<string>,
 ): string {
   const allowed = new Set([...allowedIds].map((id) => id.toLowerCase()));
-  const hold = (marker: string) => {
-    const id = marker.match(UUID_RE)?.[0].toLowerCase();
-    return `\u0000${id && allowed.has(id) ? id : ""}\u0000`;
-  };
-  return text
-    .replaceAll("\u0000", "")
-    .replace(MARKER_RE, hold)
-    .replace(MALFORMED_MARKER_RE, hold)
-    .replace(UNFINISHED_MARKER_RE, "")
-    .replace(MARKER_RUN_RE, (run) => {
-      const ids = run.split("\u0000").filter((part) => UUID_RE.test(part));
-      return [...new Set(ids)].map((id) => `[[p:${id}]]`).join(" ");
-    })
-    .replace(/[ \t]+([.,;:!?])/g, "$1")
-    .replace(/,\s*(?=[.,;:!?]|$)/g, "")
-    .replace(/[ \t]{2,}/g, " ")
-    .trim();
+  return outsideCode(text.replaceAll("\u0000", ""), (prose) =>
+    repairSpacing(
+      prose
+        .replace(
+          CITATION_RE,
+          (marker) => `\u0000${citationIds(marker).filter((id) => allowed.has(id)).join(" ")}\u0000`,
+        )
+        .replace(UNFINISHED_MARKER_RE, "")
+        .replace(MARKER_RUN_RE, (run) =>
+          citationIds(run)
+            .map((id) => `[[p:${id}]]`)
+            .join(" "),
+        ),
+    ),
+  );
 }
 
 /** Keep only citations to passages actually rendered as hydrated evidence. */

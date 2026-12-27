@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { RichText } from "@/components/workspace/RichText";
+import { CITATION_RE } from "@/lib/workspace/provenance";
 import { stripSummaryPreamble } from "@/lib/workspace/summaryText";
 import { formatRelativeTime } from "@/lib/workspace/time";
 
@@ -62,17 +63,11 @@ interface MemoryPanelProps {
 
 const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 
-// Mirrors RichText's citation-token shapes (§13.3) so one-line previews can
-// strip [[p:UUID]] / [[p:UUID]§0] / 【p:30】 without pulling in the full
-// block renderer for a single truncated line.
-const CITE_STRIP_RE =
-  /\[\[(?:p:)?[^[\]]{1,60}\](?:§\d+)?\]|【\s*p:[^】]{0,40}】/gi;
-
 /** Plain-text preview: scaffolding preamble out, citation tokens out,
  *  markdown syntax chars out. */
 function previewText(text: string): string {
   return stripSummaryPreamble(text)
-    .replace(CITE_STRIP_RE, "")
+    .replace(CITATION_RE, "")
     .replace(/[`*_#]|^>\s?/gm, "")
     .replace(/\s+/g, " ")
     .trim();

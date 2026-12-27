@@ -39,6 +39,12 @@ const summary: QuoteSource = {
 };
 
 describe("extractQuotes", () => {
+  it("ignores strings in code blocks", () => {
+    expect(
+      extractQuotes('Like so:\n```swift\nprint("one two three four five six seven")\n```\nDone.'),
+    ).toEqual([]);
+  });
+
   const span = "a man tries to acquire direct mastery";
 
   it.each([

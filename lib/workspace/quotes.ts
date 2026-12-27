@@ -36,7 +36,8 @@ const BLOCK_START_RE = /^\s*(?:\||#{1,6}\s|[-•*]\s|\d+[.)]\s)/;
 /** Quotations long enough to check, in the order they appear. */
 export function extractQuotes(markdown: string): string[] {
   const found: string[] = [];
-  for (const { text, isBlockQuote } of splitBlocks(stripProvenanceMarkers(markdown).clean)) {
+  const prose = stripProvenanceMarkers(markdown).clean.replace(/```[\s\S]*?(?:```|$)/g, "\n\n");
+  for (const { text, isBlockQuote } of splitBlocks(prose)) {
     if (isBlockQuote && !/["“”]/.test(text)) found.push(withoutAttribution(text));
     else found.push(...quotedSpans(text));
   }

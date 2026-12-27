@@ -1,12 +1,13 @@
 "use client";
 
 import { Fragment, type ReactNode } from "react";
+import { CITATION_RE, citationIds } from "@/lib/workspace/provenance";
 
 /**
  * Lightweight markdown renderer for model-authored prose (§13.3). Answers,
  * card summaries, and starter prompts arrive as a markdown subset —
  * **bold**, *italic* / _italic_, `code`, ###/## headings, ordered and
- * unordered lists, > quotes — which was previously shown raw. No external
+ * unordered lists, > quotes, ``` code blocks — which was previously shown raw. No external
  * dependency: the subset is small and the corpus voice depends on
  * controlling exactly how each piece renders.
  *
@@ -25,15 +26,8 @@ interface RichTextProps {
   className?: string;
 }
 
-const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
-
-// Any bracketed citation attempt, well-formed or not:
-//   [[p:UUID]]  [[UUID]]  [[p:UUID]§0]  [[p:11]]  【p:30】
-const CITE_TOKEN_RE =
-  /\[\[(?:p:)?[^[\]]{1,60}\](?:§\d+)?\]|【\s*p:[^】]{0,40}】/gi;
-
 // A token still being streamed: an unclosed "[[…" at end of text.
-const PARTIAL_CITE_RE = /\[\[[^\]]{0,60}$|【[^】]{0,40}$/;
+const PARTIAL_CITE_RE = /\[\[[^\]]{0,200}$|\[p:[^\]]{0,200}$|【[^】]{0,200}$/;
 
 type InlineNode =
   | { kind: "text"; value: string }
@@ -57,12 +51,11 @@ function parseInline(text: string): InlineNode[] {
     }
     const cites: string[] = [];
     const held = part
-      .replace(CITE_TOKEN_RE, (token) => {
-        const uuid = token.match(UUID_RE);
-        if (!uuid) return "";
-        cites.push(uuid[0].toLowerCase());
-        return `\uE000${cites.length - 1}\uE001`;
-      })
+      .replace(CITATION_RE, (marker) =>
+        citationIds(marker)
+          .map((id) => `\uE000${cites.push(id) - 1}\uE001`)
+          .join(""),
+      )
       .replace(PARTIAL_CITE_RE, ""); // hide a half-streamed trailing token
     nodes.push(...parseEmphasis(held, cites));
   }
@@ -160,6 +153,7 @@ type Block =
   | { kind: "p"; text: string }
   | { kind: "h"; depth: number; text: string }
   | { kind: "quote"; text: string }
+  | { kind: "code"; text: string }
   | { kind: "ol"; start: number; items: string[] }
   | { kind: "ul"; items: string[] }
   | { kind: "table"; rows: string[][]; hasHeader: boolean };
@@ -184,7 +178,18 @@ function parseBlocks(text: string): Block[] {
       para = [];
     }
   };
+  let fence: string[] | null = null;
   for (const line of lines) {
+    if (/^\s*```/.test(line)) {
+      flush();
+      if (fence) blocks.push({ kind: "code", text: fence.join("\n") });
+      fence = fence ? null : [];
+      continue;
+    }
+    if (fence) {
+      fence.push(line);
+      continue;
+    }
     const heading = line.match(/^(#{1,4})\s+(.*)$/);
     // Models often mark section headings as a lone fully-bold line instead
     // of ###. Without this, a bold heading directly after a list is
@@ -251,6 +256,8 @@ function parseBlocks(text: string): Block[] {
       }
     }
   }
+  // Still open: the answer is streaming, or was cut short.
+  if (fence?.length) blocks.push({ kind: "code", text: fence.join("\n") });
   flush();
   return blocks;
 }
@@ -278,6 +285,15 @@ export function RichText({ text, renderCitation, className }: RichTextProps) {
               >
                 <InlineNodes nodes={parseInline(b.text)} renderCitation={renderCitation} keyPrefix={`q${i}`} />
               </blockquote>
+            );
+          case "code":
+            return (
+              <pre
+                key={i}
+                className="my-4 overflow-x-auto rounded bg-ink/[0.06] px-3.5 py-3 font-mono text-[12.5px] leading-relaxed"
+              >
+                {b.text}
+              </pre>
             );
           case "ol":
             return (
