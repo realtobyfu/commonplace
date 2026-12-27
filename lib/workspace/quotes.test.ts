@@ -80,6 +80,7 @@ describe("matchQuote", () => {
     ["three dots", "a purely objective interest in anything... tries to acquire direct mastery"],
     ["a bracketed word", "the reason of it seems to me to be [this]. A man tries to acquire direct mastery"],
     ["a bracketed capital", "[T]aking a purely objective interest in anything"],
+    ["narrow no-break spaces", "taking\u202fa\u202fpurely\u202fobjective interest in\u202fanything"],
   ])("finds the author's words despite %s", (_name, quote) => {
     expect(matchQuote(quote, [summary, passage])).toEqual({
       quote,

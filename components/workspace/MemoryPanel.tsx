@@ -151,6 +151,42 @@ function PinGlyph({ filled = false }: { filled?: boolean }) {
   );
 }
 
+/** One card op. A compressed card gives its width to its name, so there the op
+ *  is an icon whose name says what it does, and to which card. */
+function OpButton({
+  word,
+  verb,
+  again = false,
+  cardTitle,
+  iconOnly,
+  onClick,
+  className = "",
+  children,
+}: {
+  word: string;
+  verb: string;
+  again?: boolean;
+  cardTitle: string;
+  iconOnly: boolean;
+  onClick: () => void;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const name = iconOnly ? `${verb} ${cardTitle}${again ? " again" : ""}` : undefined;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={name}
+      title={name}
+      className={`btn-ghost ${iconOnly ? "h-7 w-7 justify-center p-0" : ""} ${className}`}
+    >
+      <Icon>{children}</Icon>
+      {!iconOnly && word}
+    </button>
+  );
+}
+
 function GhostCards() {
   return (
     <div className="space-y-3 pt-1">
@@ -202,9 +238,10 @@ function Card({
     };
   }, [expanded, passages, card.itemType, card.id]);
 
-  // Compressed collapses to a single row; hydrated/pinned carry a second
-  // row (count + ops), so the collapsed clip is taller.
-  const maxHeight = expanded ? "26rem" : isCompressed ? "2.75rem" : "6rem";
+  // Compressed collapses to its title, two lines at most; hydrated/pinned
+  // carry a second row (count + ops), so the collapsed clip is taller.
+  const maxHeight = expanded ? "26rem" : isCompressed ? "4rem" : "6rem";
+  const titleTip = `${card.title} — ${expanded ? "collapse" : "show the passages underneath"}`;
 
   // Ops are ALWAYS rendered (discoverable without hovering), at full strength
   // so that they can be read.
@@ -216,57 +253,52 @@ function Card({
     </span>
   );
 
+  const opProps = { iconOnly: isCompressed, cardTitle: card.title };
   const pinOp = isPinned ? (
-    <button
-      type="button"
+    <OpButton
+      {...opProps}
+      word="unpin"
+      verb="Unpin"
       onClick={() => onOp("unpin", card.itemType, card.id)}
-      className="btn-ghost"
     >
-      <Icon>
-        <path d="M6 3h12v18l-6-4.5L6 21z" />
-        <path d="M4 4l16 16" />
-      </Icon>
-      unpin
-    </button>
+      <path d="M6 3h12v18l-6-4.5L6 21z" />
+      <path d="M4 4l16 16" />
+    </OpButton>
   ) : (
-    <button
-      type="button"
+    <OpButton
+      {...opProps}
+      word="pin"
+      verb="Pin"
       onClick={() => onOp("pin", card.itemType, card.id)}
-      className="btn-ghost hover:text-pin-amber"
+      className="hover:text-pin-amber"
     >
-      <Icon>
-        <path d="M6 3h12v18l-6-4.5L6 21z" />
-      </Icon>
-      pin
-    </button>
+      <path d="M6 3h12v18l-6-4.5L6 21z" />
+    </OpButton>
   );
 
   const stateOp = isCompressed ? (
-    <button
-      type="button"
+    <OpButton
+      {...opProps}
+      word="hydrate"
+      verb="Load"
+      again
       onClick={() => onOp("hydrate", card.itemType, card.id)}
-      className="btn-ghost"
     >
-      <Icon>
-        {/* chevrons-out — the card re-expands into the working set */}
-        <path d="m7 15 5 5 5-5" />
-        <path d="m7 9 5-5 5 5" />
-      </Icon>
-      hydrate
-    </button>
+      {/* chevrons-out — the card re-expands into the working set */}
+      <path d="m7 15 5 5 5-5" />
+      <path d="m7 9 5-5 5 5" />
+    </OpButton>
   ) : !isPinned ? (
-    <button
-      type="button"
+    <OpButton
+      {...opProps}
+      word="compress"
+      verb="Compress"
       onClick={() => onOp("evict", card.itemType, card.id)}
-      className="btn-ghost"
     >
-      <Icon>
-        {/* chevrons-in — the card condenses to a one-line stub */}
-        <path d="m7 20 5-5 5 5" />
-        <path d="m7 4 5 5 5-5" />
-      </Icon>
-      compress
-    </button>
+      {/* chevrons-in — the card condenses to its title */}
+      <path d="m7 20 5-5 5 5" />
+      <path d="m7 4 5 5 5-5" />
+    </OpButton>
   ) : null;
 
   const expandChevron = (
@@ -295,17 +327,17 @@ function Card({
       }}
     >
       {isCompressed ? (
-        /* Compressed (§13.2): a one-line stub — reduced, still legible. */
+        /* Compressed (§13.2): a stub that keeps its whole name. */
         <div className="flex items-center gap-1.5 px-3.5 py-2">
           <button
             type="button"
             onClick={onToggleExpand}
             className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-            title={expanded ? "Collapse" : "Show the passages underneath"}
+            title={titleTip}
             aria-expanded={expanded}
           >
             {pinMark}
-            <span className="min-w-0 flex-1 truncate font-corpus text-[15px] text-ink-muted">
+            <span className="line-clamp-2 min-w-0 flex-1 font-corpus text-[15px] leading-snug text-ink-muted">
               {card.title}
             </span>
             {expandChevron}
@@ -322,7 +354,7 @@ function Card({
             type="button"
             onClick={onToggleExpand}
             className="flex w-full items-start gap-1.5 text-left"
-            title={expanded ? "Collapse" : "Show the passages underneath"}
+            title={titleTip}
             aria-expanded={expanded}
           >
             {pinMark && <span className="pt-1">{pinMark}</span>}

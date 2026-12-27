@@ -1,13 +1,14 @@
 "use client";
 
 import { Fragment, type ReactNode } from "react";
+import { isRule, widenThinSpaces } from "@/lib/workspace/displayText";
 import { CITATION_RE, citationIds } from "@/lib/workspace/provenance";
 
 /**
  * Lightweight markdown renderer for model-authored prose (§13.3). Answers,
  * card summaries, and starter prompts arrive as a markdown subset —
  * **bold**, *italic* / _italic_, `code`, ###/## headings, ordered and
- * unordered lists, > quotes, ``` code blocks — which was previously shown raw. No external
+ * unordered lists, > quotes, --- rules, ``` code blocks — which was previously shown raw. No external
  * dependency: the subset is small and the corpus voice depends on
  * controlling exactly how each piece renders.
  *
@@ -117,7 +118,7 @@ function InlineNodes({
         const key = `${keyPrefix}-${i}`;
         switch (n.kind) {
           case "text":
-            return <Fragment key={key}>{n.value}</Fragment>;
+            return <Fragment key={key}>{widenThinSpaces(n.value)}</Fragment>;
           case "bold":
             return (
               <strong key={key} className="font-semibold">
@@ -154,6 +155,7 @@ type Block =
   | { kind: "h"; depth: number; text: string }
   | { kind: "quote"; text: string }
   | { kind: "code"; text: string }
+  | { kind: "rule" }
   | { kind: "ol"; start: number; items: string[] }
   | { kind: "ul"; items: string[] }
   | { kind: "table"; rows: string[][]; hasHeader: boolean };
@@ -188,6 +190,11 @@ function parseBlocks(text: string): Block[] {
     }
     if (fence) {
       fence.push(line);
+      continue;
+    }
+    if (isRule(line)) {
+      flush();
+      blocks.push({ kind: "rule" });
       continue;
     }
     const heading = line.match(/^(#{1,4})\s+(.*)$/);
@@ -295,6 +302,8 @@ export function RichText({ text, renderCitation, className }: RichTextProps) {
                 {b.text}
               </pre>
             );
+          case "rule":
+            return <hr key={i} className="my-6 border-structure" />;
           case "ol":
             return (
               <ol

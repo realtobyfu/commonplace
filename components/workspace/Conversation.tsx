@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { MAX_QUESTION_CHARS } from "@/lib/limits";
+import { displayAuthor } from "@/lib/workspace/displayText";
 import { stripProvenanceMarkers } from "@/lib/workspace/provenance";
 import { stripSummaryPreamble } from "@/lib/workspace/summaryText";
 import type { QuoteCheck } from "@/lib/workspace/quotes";
@@ -199,7 +200,7 @@ function CitationChip({
         <span className="absolute bottom-full left-0 z-30 mb-2 hidden w-80 lg:block max-w-sm rounded-lg border border-structure-strong bg-white p-3 text-left shadow-lg">
           <span className="block font-mono text-[10px] text-ink-faint">
             {preview
-              ? `${preview.author} · ${preview.workTitle} §${preview.ordinal}`
+              ? `${displayAuthor(preview.author)} · ${preview.workTitle} §${preview.ordinal}`
               : preview === null
                 ? "passage unavailable"
                 : "fetching passage…"}

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { RichText } from "./RichText";
-import { displayAuthor } from "./PassageOverlay";
+import { displayAuthor } from "@/lib/workspace/displayText";
 import { stripSummaryPreamble } from "@/lib/workspace/summaryText";
 
 /**

@@ -248,3 +248,22 @@ It finds 10 of 31.
   space there, and a tap opens the passage.
 - **Trace links appear only with `NEXT_PUBLIC_TRACE_BASE_URL` set.** They used to
   point at localhost, on the live demo too.
+
+## Working notes 2026-12: names and spacing (not yet reviewed by Tobias)
+
+- **Thin spaces are widened on screen.** The model writes U+202F, a narrow
+  no-break space, between words: 106 times in 6 of the 7 stored live
+  conversations. The fonts draw it so thin that "Will to Power" read as one
+  word. The page now shows an ordinary no-break space. Code, stored answers and
+  citation parsing are unchanged. Rejected: cleaning the stored text, because a
+  display change is easier to undo.
+- **A line of only `---` is a thin line.** It used to appear as three hyphens.
+- **Compressed cards show their name.** These are the items the model let go, so
+  the name matters most there. It wraps to two lines, and pin and hydrate became
+  icons that name the card for screen readers and in a tooltip. Loaded cards
+  keep their word labels. A longer name is cut after two lines and is complete
+  in the tooltip.
+- **Authors stored as slugs are shown as names.** "john-mccall" reads "John
+  McCall". The rule fits all authors in the Swift manifest, and a test checks
+  that. A name that already has a capital letter is not changed. The ingestion
+  screen uses it too.

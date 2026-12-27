@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { RichText } from "./RichText";
+import { displayAuthor } from "@/lib/workspace/displayText";
 import { stripSummaryPreamble } from "@/lib/workspace/summaryText";
 
 interface ConceptCardData {
@@ -62,7 +63,10 @@ export function ConceptLibrary({
     const needle = query.trim().toLowerCase();
     if (!needle) return cards ?? [];
     return (cards ?? []).filter((card) =>
-      [card.title, card.body, ...card.authorScope].join(" ").toLowerCase().includes(needle),
+      [card.title, card.body, ...card.authorScope, ...card.authorScope.map(displayAuthor)]
+        .join(" ")
+        .toLowerCase()
+        .includes(needle),
     );
   }, [cards, query]);
 
@@ -153,7 +157,7 @@ function LibraryCard({
           </span>
         </div>
         <p className="mt-1 font-mono text-[10px] text-ink-faint">
-          {card.authorScope.join(" · ")} · {card.passageCount} passages
+          {card.authorScope.map(displayAuthor).join(" · ")} · {card.passageCount} passages
         </p>
       </button>
       {expanded && (

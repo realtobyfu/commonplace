@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { displayAuthor } from "@/lib/workspace/displayText";
 
 /**
  * The passage a provenance chip opens (§13.3): exact source text with its
@@ -48,11 +49,6 @@ export function reflowSource(text: string): string[] {
   }
   flush();
   return paragraphs;
-}
-
-/** "plato" → "Plato" — authors are stored lowercase in some packs. */
-export function displayAuthor(author: string): string {
-  return author.replace(/\b\p{L}/gu, (ch) => ch.toUpperCase());
 }
 
 /** Gutenberg sources mark emphasis as _underscores_; render them as the

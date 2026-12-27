@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { use, useEffect, useRef, useState } from "react";
 import { HomeMark } from "@/components/BrandMark";
+import { displayAuthor } from "@/lib/workspace/displayText";
 
 /**
  * The ingest screen (§9.3, H2 working position): works checklist with live
@@ -136,7 +137,7 @@ export default function IngestPage({
           {[...byAuthor.entries()].map(([author, authorWorks]) => (
             <li key={author} className="py-3">
               <p className="text-xs uppercase tracking-wide text-ink-faint">
-                {author}
+                {displayAuthor(author)}
               </p>
               <ul className="mt-1 space-y-1">
                 {authorWorks.map((w) => (

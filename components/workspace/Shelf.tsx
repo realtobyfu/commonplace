@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { HomeMark } from "@/components/BrandMark";
+import { displayAuthor } from "@/lib/workspace/displayText";
 import type { ShelfWork } from "@/lib/workspace/state";
 
 /**
@@ -123,7 +124,7 @@ export function Shelf({ works, workLabel, onOpenWork, className }: ShelfProps) {
           {[...byAuthor.entries()].map(([author, authorWorks]) => (
             <li key={author}>
               <p className="border-b border-structure-strong pb-1 text-[11px] font-semibold tracking-[0.1em] text-ink-muted uppercase">
-                {author}
+                {displayAuthor(author)}
               </p>
               <ul className="mt-2 space-y-0.5">
                 {authorWorks.map((w) => {
