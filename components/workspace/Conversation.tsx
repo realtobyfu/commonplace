@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { MAX_QUESTION_CHARS } from "@/lib/limits";
 import { displayAuthor } from "@/lib/workspace/displayText";
+import { describeStep, type MemoryStep } from "@/lib/workspace/memoryReplay";
 import { stripProvenanceMarkers } from "@/lib/workspace/provenance";
 import { stripSummaryPreamble } from "@/lib/workspace/summaryText";
 import type { QuoteCheck } from "@/lib/workspace/quotes";
@@ -65,12 +66,26 @@ interface ConversationProps {
   onApproveInterrupt: () => void;
   onCancelInterrupt: () => void;
   onChipClick: (passageId: string) => void;
+  /** Memory at each question, and which step belongs to which message. */
+  memorySteps: MemoryStep[] | null;
+  stepByMessage: Map<string, number>;
+  replayStep: number | null;
+  onShowStep: (step: number) => void;
+  /** Bring this question to the top. */
+  scrollTarget: { messageId: string } | null;
   /** Layout classes: on a narrow screen one surface shows at a time. */
   className: string;
 }
 
 /** This close to the end counts as being there. */
 const NEAR_END_PX = 120;
+
+/** A scroll that the page started has ended after this long without an event. */
+const JUMP_SETTLE_MS = 150;
+
+function scrollBehavior(): ScrollBehavior {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+}
 
 const BEHAVIOR_LABEL: Record<string, string> = {
   "cross-thinker": "side-by-side hydration",
@@ -245,6 +260,41 @@ function ProvenanceChips({
   );
 }
 
+/** What a question did to memory; opens the panel at that question. */
+function StepButton({
+  steps,
+  index,
+  selected,
+  disabled,
+  onShow,
+}: {
+  steps: MemoryStep[] | null;
+  index: number | undefined;
+  selected: number | null;
+  disabled: boolean;
+  onShow: (step: number) => void;
+}) {
+  const step = index === undefined ? undefined : steps?.[index];
+  if (index === undefined || !step) return null;
+  const isSelected = selected === index;
+  return (
+    <button
+      type="button"
+      onClick={() => onShow(index)}
+      disabled={disabled}
+      aria-pressed={isSelected}
+      title="See memory at this question"
+      className={`btn-ghost mt-1.5 h-7 disabled:pointer-events-none ${
+        isSelected
+          ? "border-structure-strong bg-paper-recessed text-ink"
+          : "underline decoration-structure-strong underline-offset-4"
+      }`}
+    >
+      {describeStep(step)}
+    </button>
+  );
+}
+
 export function Conversation({
   promiseLine,
   starterPrompts,
@@ -259,6 +309,11 @@ export function Conversation({
   onApproveInterrupt,
   onCancelInterrupt,
   onChipClick,
+  memorySteps,
+  stepByMessage,
+  replayStep,
+  onShowStep,
+  scrollTarget,
   className,
 }: ConversationProps) {
   const [draft, setDraft] = useState("");
@@ -275,6 +330,10 @@ export function Conversation({
   // once the reader asks something, and stops when they scroll up.
   const following = useRef(false);
   const [endInView, setEndInView] = useState(true);
+  // While the page scrolls to a question by itself, reaching the end does not
+  // mean that the reader wants to follow.
+  const jumpEnd = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reachedTarget = useRef<ConversationProps["scrollTarget"]>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -307,9 +366,32 @@ export function Conversation({
     return () => observer.disconnect();
   }, [hasMessages]);
 
+  const holdJump = () => {
+    if (jumpEnd.current) clearTimeout(jumpEnd.current);
+    jumpEnd.current = setTimeout(() => (jumpEnd.current = null), JUMP_SETTLE_MS);
+  };
+
+  useEffect(() => {
+    const box = scrollRef.current;
+    // On a narrow screen this surface can be hidden. Then the jump waits until
+    // it is shown, which changes className.
+    if (!box?.offsetParent || !scrollTarget || reachedTarget.current === scrollTarget) return;
+    reachedTarget.current = scrollTarget;
+    following.current = false;
+    holdJump();
+    box
+      .querySelector(`[data-message="${CSS.escape(scrollTarget.messageId)}"]`)
+      ?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+  }, [scrollTarget, className]);
+
   const onScroll = () => {
     const box = scrollRef.current;
     if (!box) return;
+    if (jumpEnd.current) {
+      holdJump();
+      lastScrollTop.current = box.scrollTop;
+      return;
+    }
     const toEnd = box.scrollHeight - box.clientHeight - box.scrollTop;
     // Direction matters: text that arrives also moves the end further away,
     // and that must not count as the reader leaving it.
@@ -319,8 +401,7 @@ export function Conversation({
   };
 
   const goToEnd = () => {
-    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    endRef.current?.scrollIntoView({ block: "end", behavior: calm ? "auto" : "smooth" });
+    endRef.current?.scrollIntoView({ block: "end", behavior: scrollBehavior() });
   };
 
   const ask = (text: string) => {
@@ -392,15 +473,28 @@ export function Conversation({
           </div>
         ) : (
           <div className="mx-auto max-w-2xl space-y-9">
-            {messages.map((m) =>
+            {messages.map((m, i) =>
               m.role === "user" ? (
                 // The contained right-aligned block marks the speaker on its
                 // own — no "You" label needed. User text is verbatim, never
                 // markdown.
-                <div key={m.id} className="flex justify-end">
+                <div
+                  key={m.id}
+                  data-message={m.id}
+                  className="flex scroll-mt-8 flex-col items-end sm:scroll-mt-12"
+                >
                   <div className="max-w-[85%] rounded-xl bg-paper-recessed px-4 py-2.5 font-corpus text-[15.5px] leading-relaxed whitespace-pre-wrap text-ink">
                     {m.content}
                   </div>
+                  {!messages[i + 1]?.streaming && (
+                    <StepButton
+                      steps={memorySteps}
+                      index={stepByMessage.get(m.id)}
+                      selected={replayStep}
+                      disabled={busy}
+                      onShow={onShowStep}
+                    />
+                  )}
                 </div>
               ) : (
                 <div key={m.id}>

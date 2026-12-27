@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { loadHome, type HomePack } from "@/lib/workspace/home";
+import { pickReplay } from "@/lib/workspace/memoryReplay";
 import { NewWorkspaceButton } from "@/components/home/NewWorkspaceButton";
 import { formatDate } from "@/lib/workspace/time";
 import { isReadOnlyDemo } from "@/lib/env";
@@ -133,6 +134,7 @@ export default async function Home() {
   const packs = await loadHome();
   const readOnly = isReadOnlyDemo();
   const now = new Date().toISOString();
+  const replay = pickReplay(packs.flatMap((pack) => pack.workspaces));
 
   return (
     <main className="mx-auto flex min-h-screen max-w-3xl flex-col px-5 pt-16 pb-12 sm:px-8 sm:pt-24">
@@ -160,6 +162,14 @@ export default async function Home() {
           working memory you can watch: what it holds, what it lets go, and
           why.
         </p>
+        {replay && (
+          <Link
+            href={`/w/${replay.id}?replay=1`}
+            className="mt-5 text-[14px] font-medium text-ink underline decoration-structure-strong underline-offset-4 hover:decoration-ink"
+          >
+            Watch memory change over {replay.questionCount} questions
+          </Link>
+        )}
       </header>
 
       <div className="mt-20 flex flex-col gap-16">

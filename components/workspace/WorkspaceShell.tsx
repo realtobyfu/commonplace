@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { matchSteps } from "@/lib/workspace/memoryReplay";
 import type { QuoteCheck } from "@/lib/workspace/quotes";
 import { GENERIC_ANSWER_ERROR } from "@/lib/workspace/readerError";
 import type { WorkspaceState } from "@/lib/workspace/state";
@@ -27,13 +28,15 @@ import type { ShelfWork } from "@/lib/workspace/state";
 interface WorkspaceShellProps {
   state: WorkspaceState;
   workLabel: string;
+  /** Open on memory at the first question instead of the present. */
+  startInReplay: boolean;
 }
 
 type Surface = "conversation" | "memory" | "shelf";
 
 const MEMORY_OP_FAILED = "That change did not save. Try again.";
 
-export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
+export function WorkspaceShell({ state, workLabel, startInReplay }: WorkspaceShellProps) {
   const [messages, setMessages] = useState<ChatMessage[]>(
     state.messages.map((m) => ({
       id: m.id,
@@ -48,9 +51,18 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
   const [budget, setBudget] = useState(state.budget);
   const [recentOps, setRecentOps] = useState(state.recentOps);
   const [now, setNow] = useState(state.now);
+  const [memorySteps, setMemorySteps] = useState(state.memorySteps);
+  // The question whose memory the panel shows; null is the present.
+  const [replayStep, setReplayStep] = useState<number | null>(
+    startInReplay && state.memorySteps ? 0 : null,
+  );
+  // A new object each time, so that asking for the same question scrolls again.
+  const [scrollTarget, setScrollTarget] = useState<{ messageId: string } | null>(null);
   // Below 1024px one surface shows at a time. All three stay mounted, so
   // nothing is lost by switching. From 1024px this has no effect.
-  const [surface, setSurface] = useState<Surface>("conversation");
+  const [surface, setSurface] = useState<Surface>(
+    replayStep === null ? "conversation" : "memory",
+  );
   const [statusLine, setStatusLine] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [settings, setSettings] = useState<WorkspaceSettings>(state.settings);
@@ -71,6 +83,7 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
     setBudget(fresh.budget);
     setRecentOps(fresh.recentOps);
     setNow(fresh.now);
+    setMemorySteps(fresh.memorySteps);
   }, [state.workspace.id]);
 
   // An extra under each answer: if it fails, the page simply does without it.
@@ -115,6 +128,7 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
     ) => {
       if (busy) return;
       setBusy(true);
+      setReplayStep(null);
       setPendingInterrupt(null);
       const { approved } = opts;
       const idempotencyKey = approved?.idempotencyKey ?? crypto.randomUUID();
@@ -258,6 +272,7 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
 
   const memoryOp = useCallback(
     async (op: "pin" | "unpin" | "evict" | "hydrate", itemType: string, itemId: string) => {
+      setReplayStep(null);
       const res = await fetch(`/api/w/${state.workspace.id}/memory`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -287,6 +302,15 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
     setMessages((prev) => prev.filter((m) => m.id !== userMsgId));
     setPendingInterrupt(null);
   }, [pendingInterrupt]);
+
+  const stepByMessage = useMemo(() => matchSteps(memorySteps ?? [], messages), [memorySteps, messages]);
+
+  /** Stepping in the panel brings the question to the top of the conversation. */
+  const stepTo = (step: number | null) => {
+    setReplayStep(step);
+    const messageId = [...stepByMessage].find(([, index]) => index === step)?.[0];
+    if (messageId) setScrollTarget({ messageId });
+  };
 
   const only = (name: Surface) =>
     surface === name ? "flex min-h-0 flex-1 lg:flex-none" : "hidden lg:flex";
@@ -343,6 +367,14 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
         onApproveInterrupt={approveInterrupt}
         onCancelInterrupt={cancelInterrupt}
         onChipClick={openChip}
+        memorySteps={memorySteps}
+        stepByMessage={stepByMessage}
+        replayStep={replayStep}
+        onShowStep={(step) => {
+          setReplayStep(step);
+          setSurface("memory");
+        }}
+        scrollTarget={scrollTarget}
         className={surface === "conversation" ? "flex" : "hidden lg:flex"}
       />
       <MemoryPanel
@@ -358,6 +390,10 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
         }))}
         budget={budget}
         recentOps={recentOps}
+        steps={memorySteps}
+        replayStep={replayStep}
+        onReplayStep={stepTo}
+        busy={busy}
         now={now}
         onOp={memoryOp}
         onOpenSettings={() => setSettingsOpen(true)}

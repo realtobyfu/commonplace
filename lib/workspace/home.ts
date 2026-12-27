@@ -13,6 +13,9 @@ export interface HomeWorkspace {
   id: string;
   createdAt: string; // ISO
   messageCount: number;
+  questionCount: number;
+  /** How often the model, not the reader, compressed something. */
+  agentEvictions: number;
   /** Items in memory whole, and items reduced to a stub. */
   hydratedCount: number;
   compressedCount: number;
@@ -73,6 +76,8 @@ export async function loadHome(): Promise<HomePack[]> {
         // the unqualified "id", which resolves against the subquery's own
         // table instead of correlating with the outer row.
         messageCount: sql<number>`(select count(*)::int from ${schema.messages} m where m.workspace_id = workspaces.id)`,
+        questionCount: sql<number>`(select count(*)::int from ${schema.messages} m where m.workspace_id = workspaces.id and m.role = 'user')`,
+        agentEvictions: sql<number>`(select count(*)::int from ${schema.memoryOps} o where o.workspace_id = workspaces.id and o.op = 'evict' and o.actor = 'agent')`,
         hydratedCount: sql<number>`(select count(*)::int from ${schema.workingMemoryItems} w where w.workspace_id = workspaces.id and w.state = 'hydrated')`,
         compressedCount: sql<number>`(select count(*)::int from ${schema.workingMemoryItems} w where w.workspace_id = workspaces.id and w.state = 'compressed')`,
         firstQuestion: sql<string | null>`(select m.content from ${schema.messages} m where m.workspace_id = workspaces.id and m.role = 'user' order by m.created_at asc limit 1)`,
@@ -111,6 +116,8 @@ export async function loadHome(): Promise<HomePack[]> {
         id: w.id,
         createdAt: w.createdAt.toISOString(),
         messageCount: w.messageCount,
+        questionCount: w.questionCount,
+        agentEvictions: w.agentEvictions,
         hydratedCount: w.hydratedCount,
         compressedCount: w.compressedCount,
         firstQuestion: w.firstQuestion,

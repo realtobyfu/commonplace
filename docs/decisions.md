@@ -267,3 +267,29 @@ It finds 10 of 31.
   McCall". The rule fits all authors in the Swift manifest, and a test checks
   that. A name that already has a capital letter is not changed. The ingestion
   screen uses it too.
+
+## Working notes 2026-12: memory replay (not yet reviewed by Tobias)
+
+- **Memory can be stepped through.** A conversation opens at its first question,
+  but the panel shows memory after the last one, so nothing moved for a visitor.
+  The panel can now show memory at each question. The activity log already held
+  what is needed, so there is no schema change and no model call.
+- **What a step means.** Step N is memory as it was for answer N: every logged op
+  up to the time that answer was stored. A change the reader made between two
+  questions belongs to the later one, and a change after the last answer only to
+  the present. If a reader changes memory while an answer is being written, the
+  step includes that change although the answer did not use it.
+- **The honesty check.** The whole log is replayed and compared with the stored
+  working set, pins included. If anything differs, or the log has more than 500
+  ops, the page shows no history at all. Rejected: showing the part that fits,
+  because a reader could not tell which part is wrong.
+- **What is not shown.** The log has no sizes, so the past has no percentage and
+  no token count, and the page says so. It has no passage counts either, because
+  sampling has changed since. The past cannot be edited: any change, and any new
+  question, first returns the panel to the present.
+- **The home page links to one conversation**, the one where the model compressed
+  the most over at least two questions. It opens at question 1, and on a phone on
+  the memory surface. The link does not run the honesty check itself. If the
+  check fails, the conversation opens as usual.
+- **Rejected: opening every conversation in the past.** The present is what the
+  next question will use, so it stays the default and is always one click away.

@@ -28,7 +28,9 @@ Commonplace inverts that. The working set **persists** — across turns and
 across sessions — and it's **visible and steerable**: the panel shows every
 card the model holds, the agent narrates each hydration and eviction in plain
 language, pins are inviolable, and provenance chips link cited claims to
-passages that were in memory when the sentence was written. Quotations are
+passages that were in memory when the sentence was written. A finished
+conversation can be stepped through question by question, with memory rebuilt
+from its activity log. Quotations are
 checked word for word against the texts. Context stops being plumbing and
 becomes the product surface.
 

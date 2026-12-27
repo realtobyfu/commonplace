@@ -7,6 +7,7 @@ import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
 
 interface WorkspacePageProps {
   params: Promise<{ workspaceId: string }>;
+  searchParams: Promise<{ replay?: string | string[] }>;
 }
 
 export async function generateMetadata({ params }: WorkspacePageProps): Promise<Metadata> {
@@ -14,12 +15,19 @@ export async function generateMetadata({ params }: WorkspacePageProps): Promise<
   return { title: pageTitle(await loadFirstQuestion(workspaceId)) };
 }
 
-export default async function WorkspacePage({ params }: WorkspacePageProps) {
+export default async function WorkspacePage({ params, searchParams }: WorkspacePageProps) {
   const { workspaceId } = await params;
+  const { replay } = await searchParams;
   const state = await loadWorkspaceState(workspaceId);
   if (!state) notFound();
 
   const pack = getPack(state.workspace.packId);
 
-  return <WorkspaceShell state={state} workLabel={pack.vocabulary.workLabel} />;
+  return (
+    <WorkspaceShell
+      state={state}
+      workLabel={pack.vocabulary.workLabel}
+      startInReplay={replay === "1"}
+    />
+  );
 }

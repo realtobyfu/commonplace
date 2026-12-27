@@ -2,10 +2,12 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { POST as postMemory } from "@/app/api/w/[workspaceId]/memory/route";
 import { POST as postMessage } from "@/app/api/w/[workspaceId]/messages/route";
+import { GET as getState } from "@/app/api/w/[workspaceId]/state/route";
 import { GET as getEvents } from "@/app/api/w/[workspaceId]/turns/[turnId]/events/route";
 import { db, schema } from "@/lib/db";
 import { createFixture, describeWithDb, type Fixture } from "@/lib/testing/db";
 import { runConversationTurn } from "./loop";
+import type { WorkspaceState } from "./state";
 import { parseFrames } from "./turnStream";
 
 vi.mock("./loop", () => ({ runConversationTurn: vi.fn() }));
@@ -97,5 +99,68 @@ describeWithDb("workspace routes", () => {
     expect((await call(postMemory, "nope", pin)).status).toBe(400);
     expect((await call(postMemory, UNKNOWN, pin)).status).toBe(404);
     expect((await call(postMemory, fixture.workspaceId, null)).status).toBe(400);
+  });
+
+  it("sends memory at each question, and none if the log does not add up", async () => {
+    const { workspaceId, card, works } = fixture;
+    const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds));
+    const work = { itemType: "work_summary" as const, itemId: works[0]!.id };
+    const cardItem = { itemType: "card" as const, itemId: card.id };
+    const questions = await db
+      .insert(schema.messages)
+      .values([
+        { workspaceId, role: "user" as const, content: "First?", createdAt: at(0) },
+        { workspaceId, role: "user" as const, content: "Second?", createdAt: at(20) },
+      ])
+      .returning();
+    await db.insert(schema.messages).values([
+      { workspaceId, role: "assistant", content: "One.", createdAt: at(10) },
+      { workspaceId, role: "assistant", content: "Two.", createdAt: at(30) },
+    ]);
+    const agent = { workspaceId, actor: "agent" as const };
+    await db.insert(schema.memoryOps).values([
+      // One transaction, one timestamp, stored in the opposite order.
+      { ...agent, ...work, op: "evict", reason: "Let the work go.", createdAt: at(21) },
+      { ...agent, ...cardItem, op: "hydrate", reason: "Brought the card.", createdAt: at(21) },
+      { ...agent, ...work, op: "hydrate", reason: "Brought the work.", createdAt: at(1) },
+    ]);
+    await db.insert(schema.workingMemoryItems).values([
+      { workspaceId, ...work, state: "compressed", tokenCost: 1 },
+      { workspaceId, ...cardItem, state: "hydrated", tokenCost: 1 },
+    ]);
+    const steps = async () => {
+      const response = await getState(new Request("http://test/"), {
+        params: Promise.resolve({ workspaceId }),
+      });
+      return ((await response.json()) as WorkspaceState).memorySteps;
+    };
+
+    const base = { pinned: false, byReader: false };
+    expect(await steps()).toEqual([
+      {
+        questionId: questions[0]!.id,
+        question: "First?",
+        items: [{ ...work, ...base, state: "hydrated", change: "loaded" }],
+        changes: [{ op: "hydrate", reason: "Brought the work." }],
+      },
+      {
+        questionId: questions[1]!.id,
+        question: "Second?",
+        items: [
+          { ...work, ...base, state: "compressed", change: "compressed" },
+          { ...cardItem, ...base, state: "hydrated", change: "loaded" },
+        ],
+        changes: [
+          { op: "hydrate", reason: "Brought the card." },
+          { op: "evict", reason: "Let the work go." },
+        ],
+      },
+    ]);
+
+    await db
+      .update(schema.workingMemoryItems)
+      .set({ pinned: true })
+      .where(eq(schema.workingMemoryItems.workspaceId, workspaceId));
+    expect(await steps()).toBeNull();
   });
 });

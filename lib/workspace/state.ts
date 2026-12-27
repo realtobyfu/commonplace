@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 import { isUuid } from "@/lib/validation";
+import { buildMemorySteps, type MemoryStep } from "./memoryReplay";
 import { CARD_HYDRATED_PASSAGE_CAP, countWorkSummaries } from "./memoryStore";
 import { resolveSettings, type WorkspaceSettings } from "./settings";
 
@@ -53,11 +54,16 @@ export interface WorkspaceState {
     }>;
   }>;
   recentOps: Array<{ op: string; reason: string; createdAt: string }>;
+  /** Memory as it was for each question, or null when the log cannot show it. */
+  memorySteps: MemoryStep[] | null;
   ingestion: { done: boolean; totalWorks: number; ingestedWorks: number };
   /** When this was read. Ages are counted from here, so the server and the
    *  browser print the same ones. */
   now: string;
 }
+
+/** A longer log is not replayed. No stored conversation comes near this. */
+const MAX_REPLAY_OPS = 500;
 
 /** What a workspace is about, for the page title. */
 export async function loadFirstQuestion(workspaceId: string): Promise<string | null> {
@@ -205,6 +211,16 @@ export async function loadWorkspaceState(
     limit: 6,
   });
 
+  const replayOps = await db.query.memoryOps.findMany({
+    where: eq(schema.memoryOps.workspaceId, workspaceId),
+    orderBy: asc(schema.memoryOps.createdAt),
+    limit: MAX_REPLAY_OPS + 1,
+  });
+  const memorySteps =
+    replayOps.length > MAX_REPLAY_OPS
+      ? null
+      : buildMemorySteps(messages, replayOps, workingSetRows);
+
   const starterPrompts = Array.isArray(workspace.starterPrompts)
     ? (workspace.starterPrompts as Array<{ prompt: string; behavior: string }>)
     : [];
@@ -232,6 +248,7 @@ export async function loadWorkspaceState(
       reason: o.reason,
       createdAt: o.createdAt.toISOString(),
     })),
+    memorySteps,
     ingestion: {
       done: works.length > 0 && works.every((w) => w.status === "ingested"),
       totalWorks: works.length,
