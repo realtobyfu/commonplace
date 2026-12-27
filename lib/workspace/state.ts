@@ -1,6 +1,7 @@
-import { asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 import { isUuid } from "@/lib/validation";
+import { CARD_HYDRATED_PASSAGE_CAP, countWorkSummaries } from "./memoryStore";
 import { resolveSettings, type WorkspaceSettings } from "./settings";
 
 /**
@@ -32,7 +33,10 @@ export interface WorkspaceState {
     state: string;
     pinned: boolean;
     tokenCost: number;
-    passageCount: number;
+    /** Passages (or a work's section summaries) in the prompt when loaded. */
+    inContextCount: number;
+    /** All that belong to the item. A card or a work can have more than fit. */
+    linkedCount: number;
   }>;
   budget: { used: number; total: number };
   settings: WorkspaceSettings;
@@ -50,6 +54,20 @@ export interface WorkspaceState {
   }>;
   recentOps: Array<{ op: string; reason: string; createdAt: string }>;
   ingestion: { done: boolean; totalWorks: number; ingestedWorks: number };
+  /** When this was read. Ages are counted from here, so the server and the
+   *  browser print the same ones. */
+  now: string;
+}
+
+/** What a workspace is about, for the page title. */
+export async function loadFirstQuestion(workspaceId: string): Promise<string | null> {
+  if (!isUuid(workspaceId)) return null;
+  const message = await db.query.messages.findFirst({
+    where: and(eq(schema.messages.workspaceId, workspaceId), eq(schema.messages.role, "user")),
+    orderBy: asc(schema.messages.createdAt),
+    columns: { content: true },
+  });
+  return message?.content ?? null;
 }
 
 export async function loadWorkspaceState(
@@ -92,7 +110,8 @@ export async function loadWorkspaceState(
   const workingSet = await Promise.all(
     workingSetRows.map(async (item) => {
       let title = "";
-      let passageCount = 0;
+      let inContextCount = 0;
+      let linkedCount = 0;
       if (item.itemType === "card") {
         const card = await db.query.conceptCards.findFirst({
           where: eq(schema.conceptCards.id, item.itemId),
@@ -102,7 +121,8 @@ export async function loadWorkspaceState(
           where: eq(schema.cardPassages.cardId, item.itemId),
           columns: { passageId: true },
         });
-        passageCount = links.length;
+        linkedCount = links.length;
+        inContextCount = Math.min(linkedCount, CARD_HYDRATED_PASSAGE_CAP);
       } else if (item.itemType === "passage") {
         const rows = await db
           .select({
@@ -114,12 +134,15 @@ export async function loadWorkspaceState(
           .where(eq(schema.passages.id, item.itemId))
           .limit(1);
         title = rows[0] ? `${rows[0].workTitle} §${rows[0].ordinal}` : "(missing passage)";
-        passageCount = 1;
+        inContextCount = linkedCount = 1;
       } else {
         const work = await db.query.works.findFirst({
           where: eq(schema.works.id, item.itemId),
         });
         title = work ? `About ${work.title}` : "(missing work)";
+        const summaries = await countWorkSummaries(item.itemId);
+        inContextCount = summaries.inContext;
+        linkedCount = summaries.total;
       }
       return {
         itemType: item.itemType,
@@ -128,7 +151,8 @@ export async function loadWorkspaceState(
         state: item.state,
         pinned: item.pinned,
         tokenCost: item.tokenCost,
-        passageCount,
+        inContextCount,
+        linkedCount,
       };
     }),
   );
@@ -213,5 +237,6 @@ export async function loadWorkspaceState(
       totalWorks: works.length,
       ingestedWorks: works.filter((w) => w.status === "ingested").length,
     },
+    now: new Date().toISOString(),
   };
 }

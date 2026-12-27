@@ -5,8 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 /**
  * The activity timeline (§14) — "what did it just do": router decision →
  * memory ops → synthesis, styled like the rest of the app rather than a
- * debug dump. Each row deep-links to the Jaeger trace in dev when a
- * traceId is present. Domain language only: the message IS the row; kind
+ * debug dump. A row links to its trace when NEXT_PUBLIC_TRACE_BASE_URL says
+ * where traces are kept. Domain language only: the message IS the row; kind
  * is shown only as a small mono label for orientation.
  */
 
@@ -24,10 +24,33 @@ interface ActivityTimelineProps {
   onClose: () => void;
 }
 
+const TRACE_BASE_URL = process.env.NEXT_PUBLIC_TRACE_BASE_URL?.replace(/\/$/, "");
+
 function formatClock(iso: string): string {
   const d = new Date(iso);
   const pad = (n: number) => n.toString().padStart(2, "0");
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+/** The reader's own calendar day. Rows load after mount, so local time is safe. */
+function formatDay(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+/** Newest first, as they arrive, in one group per day. */
+function groupByDay(entries: TimelineEntry[]): Array<{ day: string; entries: TimelineEntry[] }> {
+  const groups: Array<{ day: string; entries: TimelineEntry[] }> = [];
+  for (const entry of entries) {
+    const day = formatDay(entry.at);
+    const last = groups.at(-1);
+    if (last?.day === day) last.entries.push(entry);
+    else groups.push({ day, entries: [entry] });
+  }
+  return groups;
 }
 
 /** Render *emphasis* segments in the corpus font, matching MemoryPanel. */
@@ -48,11 +71,11 @@ function Emphasized({ text }: { text: string }) {
   );
 }
 
-function Row({ entry, index }: { entry: TimelineEntry; index: number }) {
+function Row({ entry, latest }: { entry: TimelineEntry; latest: boolean }) {
   return (
     <li
       className={`flex items-start justify-between gap-3 border-b border-structure px-5 py-3 text-sm ${
-        index === 0 ? "text-ink" : "text-ink/60"
+        latest ? "text-ink" : "text-ink-muted"
       }`}
     >
       <div className="min-w-0 flex-1">
@@ -60,12 +83,12 @@ function Row({ entry, index }: { entry: TimelineEntry; index: number }) {
           <Emphasized text={entry.message} />
         </p>
         <div className="mt-1 flex items-center gap-3">
-          <span className="font-mono text-[10px] text-ink/35">
+          <span className="font-mono text-[10px] text-ink-faint">
             {formatClock(entry.at)}
           </span>
-          {entry.traceId && (
+          {entry.traceId && TRACE_BASE_URL && (
             <a
-              href={`http://localhost:16686/trace/${entry.traceId}`}
+              href={`${TRACE_BASE_URL}/trace/${entry.traceId}`}
               target="_blank"
               rel="noreferrer"
               className="font-mono text-[10px] text-ink-faint underline decoration-structure-strong underline-offset-2 hover:text-ink"
@@ -75,7 +98,7 @@ function Row({ entry, index }: { entry: TimelineEntry; index: number }) {
           )}
         </div>
       </div>
-      <span className="shrink-0 font-mono text-[10px] text-ink/30 uppercase">
+      <span className="shrink-0 font-mono text-[10px] text-ink-faint uppercase">
         {entry.kind}
       </span>
     </li>
@@ -116,7 +139,7 @@ export function ActivityTimeline({ workspaceId, onClose }: ActivityTimelineProps
   return (
     <div className="flex h-full flex-col bg-paper-recessed">
       <div className="flex items-center justify-between border-b border-structure-strong px-5 py-4">
-        <h2 className="text-xs font-semibold tracking-[0.08em] text-ink/60 uppercase">
+        <h2 className="text-xs font-semibold tracking-[0.08em] text-ink-muted uppercase">
           Activity
         </h2>
         <span className="flex items-center gap-3">
@@ -124,7 +147,7 @@ export function ActivityTimeline({ workspaceId, onClose }: ActivityTimelineProps
             type="button"
             onClick={() => load()}
             aria-label="Refresh activity"
-            className="font-mono text-[10px] text-ink/40 hover:text-ink"
+            className="font-mono text-[10px] text-ink-faint hover:text-ink"
           >
             refresh
           </button>
@@ -132,7 +155,7 @@ export function ActivityTimeline({ workspaceId, onClose }: ActivityTimelineProps
             type="button"
             onClick={onClose}
             aria-label="Close activity timeline"
-            className="text-ink/40 hover:text-ink"
+            className="text-ink-faint hover:text-ink"
           >
             ✕
           </button>
@@ -141,17 +164,28 @@ export function ActivityTimeline({ workspaceId, onClose }: ActivityTimelineProps
 
       <div className="flex-1 overflow-y-auto">
         {loading && entries.length === 0 ? (
-          <p className="px-5 py-4 text-xs leading-relaxed text-ink/45">Loading…</p>
+          <p className="px-5 py-4 text-xs leading-relaxed text-ink-faint">Loading…</p>
         ) : entries.length === 0 ? (
-          <p className="px-5 py-4 text-xs leading-relaxed text-ink/45">
+          <p className="px-5 py-4 text-xs leading-relaxed text-ink-faint">
             Nothing has happened yet.
           </p>
         ) : (
-          <ul>
-            {entries.map((entry, i) => (
-              <Row key={`${entry.source}-${entry.at}-${i}`} entry={entry} index={i} />
-            ))}
-          </ul>
+          groupByDay(entries).map((group) => (
+            <section key={group.day}>
+              <h3 className="sticky top-0 border-b border-structure bg-paper-recessed px-5 pt-4 pb-2 text-[11px] font-semibold text-ink-muted">
+                {group.day}
+              </h3>
+              <ul>
+                {group.entries.map((entry, i) => (
+                  <Row
+                    key={`${entry.source}-${entry.at}-${i}`}
+                    entry={entry}
+                    latest={entry === entries[0]}
+                  />
+                ))}
+              </ul>
+            </section>
+          ))
         )}
       </div>
     </div>

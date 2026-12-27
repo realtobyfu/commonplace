@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 /** A page with one thing to say, set like the home page's title page. */
 export function NoticePage({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <main className="mx-auto flex min-h-screen max-w-3xl flex-col items-center px-8 pt-24 pb-12 text-center">
+    <main className="mx-auto flex min-h-screen max-w-3xl flex-col items-center px-5 pt-16 pb-12 sm:px-8 sm:pt-24 text-center">
       <p className="font-mono text-[11px] font-medium tracking-[0.22em] text-ink-muted uppercase">
         Commonplace
       </p>

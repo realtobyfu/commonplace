@@ -71,12 +71,12 @@ export function ConceptLibrary({
       <div className="border-b border-structure-strong px-5 pt-4 pb-3">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-xs font-semibold tracking-[0.08em] text-ink/60 uppercase">
+            <h2 className="text-xs font-semibold tracking-[0.08em] text-ink-muted uppercase">
               Concept library
             </h2>
             <p className="mt-1 text-xs text-ink-muted">On the shelf, not necessarily in memory.</p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close concept library" className="text-ink/40 hover:text-ink">
+          <button type="button" onClick={onClose} aria-label="Close concept library" className="text-ink-faint hover:text-ink">
             ✕
           </button>
         </div>
@@ -132,14 +132,23 @@ function LibraryCard({
       .catch(() => setPassages([]));
   }, [card.id, expanded, passages]);
 
-  const state = memory?.pinned ? "Pinned" : memory?.state === "hydrated" ? "In memory" : memory ? "Compressed" : "On shelf";
+  const loaded = memory?.state === "hydrated";
+  const state = !memory
+    ? "On shelf"
+    : memory.pinned
+      ? loaded
+        ? "Pinned"
+        : "Pinned, compressed"
+      : loaded
+        ? "In memory"
+        : "Compressed";
   const hydrate = !memory || memory.state === "compressed";
   return (
     <article className="rounded-lg border border-structure-strong bg-white p-3 shadow-sm">
       <button type="button" onClick={() => setExpanded((value) => !value)} className="w-full text-left">
         <div className="flex items-start justify-between gap-2">
           <h3 className="font-corpus text-[16px] leading-snug text-ink">{card.title}</h3>
-          <span className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[9px] ${memory ? "bg-verdigris-wash text-verdigris" : "bg-paper-recessed text-ink-faint"}`}>
+          <span className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[9px] ${loaded ? "bg-verdigris-wash text-verdigris" : "bg-paper-recessed text-ink-faint"}`}>
             {state}
           </span>
         </div>

@@ -60,14 +60,14 @@ export function SettingsDrawer({
   return (
     <div className="absolute inset-0 z-10 flex flex-col bg-paper-recessed">
       <div className="flex items-center justify-between border-b border-structure-strong px-5 py-4">
-        <h2 className="text-xs font-semibold tracking-[0.08em] text-ink/60 uppercase">
+        <h2 className="text-xs font-semibold tracking-[0.08em] text-ink-muted uppercase">
           Memory settings
         </h2>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close settings"
-          className="text-ink/40 hover:text-ink"
+          className="text-ink-faint hover:text-ink"
         >
           ✕
         </button>
@@ -174,7 +174,7 @@ export function SettingsDrawer({
         </Field>
 
         <div className="border-t border-structure pt-5">
-          <h3 className="pb-3 text-xs font-semibold tracking-[0.08em] text-ink/60 uppercase">
+          <h3 className="pb-3 text-xs font-semibold tracking-[0.08em] text-ink-muted uppercase">
             Spend
           </h3>
           <CostsSection />
@@ -215,7 +215,7 @@ function Field({
         </span>
       </div>
       <div className="mt-2">{children}</div>
-      <p className="mt-1.5 text-xs leading-relaxed text-ink/45">{hint}</p>
+      <p className="mt-1.5 text-xs leading-relaxed text-ink-faint">{hint}</p>
     </div>
   );
 }

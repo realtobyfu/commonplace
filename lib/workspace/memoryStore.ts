@@ -22,7 +22,8 @@ import { evenlySpacedIndices } from "./sampling";
  * monotonic clock.
  */
 
-const CARD_HYDRATED_PASSAGE_CAP = 8;
+/** At most this many passages of one card enter the prompt. */
+export const CARD_HYDRATED_PASSAGE_CAP = 8;
 
 interface ItemContent {
   title: string;

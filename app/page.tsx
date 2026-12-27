@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { loadHome, type HomePack } from "@/lib/workspace/home";
 import { NewWorkspaceButton } from "@/components/home/NewWorkspaceButton";
+import { formatDate } from "@/lib/workspace/time";
 import { isReadOnlyDemo } from "@/lib/env";
 
 /**
@@ -14,24 +15,18 @@ import { isReadOnlyDemo } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
 
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-  });
-}
-
-/** A contents entry: question, dotted leader, marginalia. A workspace whose
+/** A contents entry: question, dotted leader, marginalia. On a phone the
+ * marginalia go beneath the question, without a leader. A workspace whose
  * ingest is still running routes to its reading screen, not the workspace. */
-function WorkspaceRow({ ws }: { ws: HomePack["workspaces"][number] }) {
+function WorkspaceRow({ ws, now }: { ws: HomePack["workspaces"][number]; now: string }) {
   return (
     <li>
       <Link
         href={ws.reading ? `/ingest/${ws.id}` : `/w/${ws.id}`}
-        className="group flex items-baseline gap-1 py-2.5"
+        className="group flex flex-col gap-1 py-2.5 sm:flex-row sm:items-end"
       >
         <span
-          className={`min-w-0 shrink truncate font-corpus text-[16px] ${
+          className={`line-clamp-3 min-w-0 shrink font-corpus text-[16px] leading-snug sm:line-clamp-2 ${
             ws.firstQuestion
               ? "text-ink underline-offset-2 group-hover:underline group-hover:decoration-structure-strong"
               : "text-ink-faint italic"
@@ -44,22 +39,31 @@ function WorkspaceRow({ ws }: { ws: HomePack["workspaces"][number] }) {
         </span>
         <span
           aria-hidden="true"
-          className="mx-2 min-w-8 flex-1 self-center border-b border-dotted border-structure-strong"
+          className="mx-2 mb-1.5 hidden min-w-8 flex-1 border-b border-dotted border-structure-strong sm:block"
         />
-        <span className="flex shrink-0 items-baseline gap-3 font-mono text-[11px] text-ink-faint">
+        <span className="flex shrink-0 flex-wrap items-baseline gap-x-3 font-mono text-[11px] leading-[22px] text-ink-faint">
           {ws.reading && <span className="text-verdigris">reading…</span>}
           {ws.messageCount > 0 && <span>{ws.messageCount} messages</span>}
-          {ws.memoryCount > 0 && (
-            <span className="text-verdigris">{ws.memoryCount} in memory</span>
+          {ws.hydratedCount > 0 && (
+            <span className="text-verdigris">{ws.hydratedCount} in memory</span>
           )}
-          <span>{formatDate(ws.createdAt)}</span>
+          {ws.compressedCount > 0 && <span>{ws.compressedCount} compressed</span>}
+          <span>{formatDate(ws.createdAt, now)}</span>
         </span>
       </Link>
     </li>
   );
 }
 
-function PackSection({ pack, readOnly }: { pack: HomePack; readOnly: boolean }) {
+function PackSection({
+  pack,
+  readOnly,
+  now,
+}: {
+  pack: HomePack;
+  readOnly: boolean;
+  now: string;
+}) {
   const ingested = pack.ingestedWorks > 0;
   const reading = pack.readingWorkspaceId !== null;
   return (
@@ -117,7 +121,7 @@ function PackSection({ pack, readOnly }: { pack: HomePack; readOnly: boolean }) 
       {pack.workspaces.length > 0 && (
         <ul className="mt-4">
           {pack.workspaces.map((ws) => (
-            <WorkspaceRow key={ws.id} ws={ws} />
+            <WorkspaceRow key={ws.id} ws={ws} now={now} />
           ))}
         </ul>
       )}
@@ -128,9 +132,10 @@ function PackSection({ pack, readOnly }: { pack: HomePack; readOnly: boolean }) 
 export default async function Home() {
   const packs = await loadHome();
   const readOnly = isReadOnlyDemo();
+  const now = new Date().toISOString();
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-3xl flex-col px-8 pt-24 pb-12">
+    <main className="mx-auto flex min-h-screen max-w-3xl flex-col px-5 pt-16 pb-12 sm:px-8 sm:pt-24">
       {/* Title page — centered the way front matter is, even though the
           workspace itself reads left-to-right like any working page. */}
       <header className="flex flex-col items-center text-center">
@@ -145,7 +150,7 @@ export default async function Home() {
           <span className="font-corpus text-[15px]">§</span>
           <span className="h-px flex-1 bg-structure-strong" />
         </div>
-        <h1 className="mt-7 font-corpus text-[52px] leading-[1.12] font-normal text-ink">
+        <h1 className="mt-7 font-corpus text-[36px] leading-[1.12] font-normal text-ink sm:text-[52px]">
           A commonplace book
           <br />
           that <em className="pr-1">reads</em> for you.
@@ -159,7 +164,7 @@ export default async function Home() {
 
       <div className="mt-20 flex flex-col gap-16">
         {packs.map((pack) => (
-          <PackSection key={pack.id} pack={pack} readOnly={readOnly} />
+          <PackSection key={pack.id} pack={pack} readOnly={readOnly} now={now} />
         ))}
       </div>
 

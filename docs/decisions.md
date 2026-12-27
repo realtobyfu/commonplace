@@ -213,3 +213,31 @@ It finds 10 of 31.
 - **A spending cap that is not a number falls back to 25.** `MAX_SPEND_USD=$5`
   used to switch the cap off. 0 now means no paid calls.
 - **Not changed:** asking, pinning and settings stay open on the hosted demo.
+
+## Working notes 2026-12: first screen and narrow layout (not yet reviewed by Tobias)
+
+- **A finished conversation opens at its first question.** It used to open at
+  the end of the last answer, which makes no sense without what came before.
+  Sending a question turns following on, and scrolling up turns it off. A
+  "Latest answer" button covers returning readers. Rejected: keeping the scroll
+  at the end.
+- **Counts say what is in the prompt.** A card shows "8 of 40 passages", because
+  at most 8 are loaded, and a work shows "40 of 198 sections". Compressed items
+  show no count. The home page counts loaded and compressed items separately,
+  and only the loaded ones are green.
+- **Pinned and compressed are separate facts.** A pinned card that is compressed
+  now looks compressed, keeps its pin mark, and can be hydrated.
+- **Dates.** Ages give way to a date after six days. The memory panel and home
+  page use UTC, so that the server and the browser agree. The activity timeline
+  loads later and uses the reader's own time zone, so near midnight the two can
+  differ by a day.
+- **Contrast.** All text tones reach 4.5:1 on both paper colours, and a test
+  reads the tokens to keep it so. `ink-faint` became `#5f656c`.
+- **Below 1024px one surface shows at a time**, with a switch for conversation,
+  memory and shelf. The memory percentage stays in the switch, since memory is
+  the point of the page. Rejected: a separate phone design, which the spec does
+  not ask for. From 1024px the three columns are unchanged.
+- **Citation previews on hover are off below 1024px.** They are wider than the
+  space there, and a tap opens the passage.
+- **Trace links appear only with `NEXT_PUBLIC_TRACE_BASE_URL` set.** They used to
+  point at localhost, on the live demo too.

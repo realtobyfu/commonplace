@@ -6,10 +6,11 @@ import { GENERIC_ANSWER_ERROR } from "@/lib/workspace/readerError";
 import type { WorkspaceState } from "@/lib/workspace/state";
 import type { WorkspaceSettings } from "@/lib/workspace/settings";
 import { followTurn, type TurnFrame } from "@/lib/workspace/turnStream";
+import { HomeMark } from "@/components/BrandMark";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { Conversation, type ChatMessage, type PendingInterrupt } from "./Conversation";
 import { ConceptLibrary } from "./ConceptLibrary";
-import { MemoryPanel } from "./MemoryPanel";
+import { MemoryPanel, memoryPercent } from "./MemoryPanel";
 import { PassageOverlay, type PassageDetail } from "./PassageOverlay";
 import { SettingsDrawer } from "./SettingsDrawer";
 import { Shelf } from "./Shelf";
@@ -28,6 +29,8 @@ interface WorkspaceShellProps {
   workLabel: string;
 }
 
+type Surface = "conversation" | "memory" | "shelf";
+
 const MEMORY_OP_FAILED = "That change did not save. Try again.";
 
 export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
@@ -44,6 +47,10 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
   const [workingSet, setWorkingSet] = useState(state.workingSet);
   const [budget, setBudget] = useState(state.budget);
   const [recentOps, setRecentOps] = useState(state.recentOps);
+  const [now, setNow] = useState(state.now);
+  // Below 1024px one surface shows at a time. All three stay mounted, so
+  // nothing is lost by switching. From 1024px this has no effect.
+  const [surface, setSurface] = useState<Surface>("conversation");
   const [statusLine, setStatusLine] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [settings, setSettings] = useState<WorkspaceSettings>(state.settings);
@@ -63,6 +70,7 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
     setWorkingSet(fresh.workingSet);
     setBudget(fresh.budget);
     setRecentOps(fresh.recentOps);
+    setNow(fresh.now);
   }, [state.workspace.id]);
 
   // An extra under each answer: if it fails, the page simply does without it.
@@ -280,9 +288,47 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
     setPendingInterrupt(null);
   }, [pendingInterrupt]);
 
+  const only = (name: Surface) =>
+    surface === name ? "flex min-h-0 flex-1 lg:flex-none" : "hidden lg:flex";
+  const tabs: Array<[Surface, React.ReactNode]> = [
+    ["conversation", "Conversation"],
+    [
+      "memory",
+      <>
+        Memory <span className="font-mono text-verdigris">{memoryPercent(budget)}%</span>
+      </>,
+    ],
+    ["shelf", "Shelf"],
+  ];
+
   return (
-    <div className="flex h-screen min-w-[1024px]">
-      <Shelf works={state.shelf} workLabel={workLabel} onOpenWork={setOpenWork} />
+    <div className="flex h-dvh flex-col lg:flex-row">
+      <nav
+        aria-label="Workspace"
+        className="flex shrink-0 items-center border-b border-structure-strong bg-paper-recessed px-2 lg:hidden"
+      >
+        <HomeMark collapsed />
+        {tabs.map(([name, label]) => (
+          <button
+            key={name}
+            type="button"
+            aria-pressed={surface === name}
+            onClick={() => setSurface(name)}
+            className={`h-12 flex-1 border-b-2 text-[13px] font-medium ${
+              surface === name ? "border-ink text-ink" : "border-transparent text-ink-muted"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+      {/* The status line belongs to the conversation; say this one here too. */}
+      {surface !== "conversation" && statusLine === MEMORY_OP_FAILED && (
+        <p role="status" className="bg-paper-recessed px-5 pt-3 text-[13px] text-ink lg:hidden">
+          {statusLine}
+        </p>
+      )}
+      <Shelf works={state.shelf} workLabel={workLabel} onOpenWork={setOpenWork} className={only("shelf")} />
       <Conversation
         promiseLine={state.workspace.promiseLine}
         starterPrompts={state.workspace.starterPrompts}
@@ -297,26 +343,31 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
         onApproveInterrupt={approveInterrupt}
         onCancelInterrupt={cancelInterrupt}
         onChipClick={openChip}
+        className={surface === "conversation" ? "flex" : "hidden lg:flex"}
       />
       <MemoryPanel
         cards={workingSet.map((i) => ({
           id: i.itemId,
           itemType: i.itemType,
           title: i.title,
-          state: i.pinned ? "pinned" : (i.state as "hydrated" | "compressed"),
-          passageCount: i.passageCount,
+          state: i.state as "hydrated" | "compressed",
+          pinned: i.pinned,
+          inContextCount: i.inContextCount,
+          linkedCount: i.linkedCount,
           tokenCost: i.tokenCost,
         }))}
         budget={budget}
         recentOps={recentOps}
+        now={now}
         onOp={memoryOp}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenTimeline={() => setTimelineOpen(true)}
         onOpenLibrary={() => setLibraryOpen(true)}
         flashItemId={flashItemId}
+        className={only("memory")}
       />
       {libraryOpen && (
-        <div className="fixed top-0 right-0 z-20 h-screen w-[420px] border-l border-structure-strong shadow-xl">
+        <div className="fixed top-0 right-0 z-20 h-dvh w-full max-w-[420px] border-l border-structure-strong shadow-xl">
           <ConceptLibrary
             workspaceId={state.workspace.id}
             workingSet={workingSet}
@@ -338,7 +389,7 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
         />
       )}
       {timelineOpen && (
-        <div className="fixed top-0 right-0 z-20 h-screen w-[340px] border-l border-structure-strong">
+        <div className="fixed top-0 right-0 z-20 h-dvh w-full max-w-[340px] border-l border-structure-strong">
           <ActivityTimeline
             workspaceId={state.workspace.id}
             onClose={() => setTimelineOpen(false)}
@@ -383,7 +434,7 @@ function SettingsDrawerHost({
   onSaved: (s: WorkspaceSettings) => void;
 }) {
   return (
-    <div className="fixed top-0 right-0 z-20 h-screen w-[340px] border-l border-structure-strong">
+    <div className="fixed top-0 right-0 z-20 h-dvh w-full max-w-[340px] border-l border-structure-strong">
       <SettingsDrawer
         workspaceId={workspaceId}
         settings={settings}

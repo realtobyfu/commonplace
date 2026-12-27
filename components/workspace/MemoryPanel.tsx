@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { RichText } from "@/components/workspace/RichText";
 import { stripSummaryPreamble } from "@/lib/workspace/summaryText";
+import { formatRelativeTime } from "@/lib/workspace/time";
 
 /**
  * The memory panel (§13.2) — the signature surface. Budget meter, cards in
@@ -17,8 +18,10 @@ export interface WorkingMemoryCard {
   id: string;
   itemType: string;
   title: string;
-  state: "pinned" | "hydrated" | "compressed";
-  passageCount: number;
+  state: "hydrated" | "compressed";
+  pinned: boolean;
+  inContextCount: number;
+  linkedCount: number;
   tokenCost: number;
 }
 
@@ -41,6 +44,8 @@ interface MemoryPanelProps {
   cards: WorkingMemoryCard[];
   budget: { used: number; total: number };
   recentOps: RecentOp[];
+  /** The time that ages in the op feed are counted from. */
+  now: string;
   onOp: (
     op: "pin" | "unpin" | "evict" | "hydrate",
     itemType: string,
@@ -51,6 +56,8 @@ interface MemoryPanelProps {
   onOpenLibrary: () => void;
   /** Set briefly when a provenance chip names a card in the working set. */
   flashItemId: string | null;
+  /** Layout classes: on a narrow screen one surface shows at a time. */
+  className: string;
 }
 
 const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
@@ -71,13 +78,17 @@ function previewText(text: string): string {
     .trim();
 }
 
-function formatRelativeTime(iso: string): string {
-  const diffMs = Date.now() - new Date(iso).getTime();
-  const min = Math.floor(diffMs / 60_000);
-  if (min < 1) return "just now";
-  if (min < 60) return `${min}m ago`;
-  const hr = Math.floor(min / 60);
-  return `${hr}h ago`;
+export function memoryPercent(budget: { used: number; total: number }): number {
+  return Math.min(100, Math.round((budget.used / budget.total) * 100));
+}
+
+/** What a loaded item puts in the prompt: "8 of 40 passages", "6 passages". */
+function loadedCount(card: WorkingMemoryCard): string {
+  const { inContextCount, linkedCount } = card;
+  const noun = card.itemType === "work_summary" ? "section" : "passage";
+  const counts =
+    inContextCount === linkedCount ? `${linkedCount}` : `${inContextCount} of ${linkedCount}`;
+  return `${counts} ${noun}${linkedCount === 1 ? "" : "s"}`;
 }
 
 /** Render *emphasis* in op reasons as italics — reasons name works/cards. */
@@ -178,7 +189,7 @@ function Card({
   onOp: MemoryPanelProps["onOp"];
 }) {
   const isCompressed = card.state === "compressed";
-  const isPinned = card.state === "pinned";
+  const isPinned = card.pinned;
   const [passages, setPassages] = useState<DrillPassage[] | null>(null);
   const [openPassage, setOpenPassage] = useState<string | null>(null);
 
@@ -200,10 +211,15 @@ function Card({
   // row (count + ops), so the collapsed clip is taller.
   const maxHeight = expanded ? "26rem" : isCompressed ? "2.75rem" : "6rem";
 
-  // Ops are ALWAYS rendered (discoverable without hovering), just subdued
-  // until the card is hovered or focused.
-  const opsClass =
-    "flex shrink-0 items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100";
+  // Ops are ALWAYS rendered (discoverable without hovering), at full strength
+  // so that they can be read.
+  const opsClass = "flex shrink-0 items-center gap-1";
+
+  const pinMark = isPinned && (
+    <span className="shrink-0 text-pin-amber" role="img" aria-label="Pinned">
+      <PinGlyph filled />
+    </span>
+  );
 
   const pinOp = isPinned ? (
     <button
@@ -272,7 +288,7 @@ function Card({
     <div
       className={`group border ${
         isCompressed
-          ? "rounded-lg border-dashed border-structure bg-transparent opacity-70"
+          ? "rounded-lg border-dashed border-structure bg-transparent"
           : isPinned
             ? "rounded-lg border-structure-strong border-l-2 border-l-pin-amber bg-white shadow-sm"
             : "rounded-lg border-structure-strong bg-white shadow-sm"
@@ -293,6 +309,7 @@ function Card({
             title={expanded ? "Collapse" : "Show the passages underneath"}
             aria-expanded={expanded}
           >
+            {pinMark}
             <span className="min-w-0 flex-1 truncate font-corpus text-[15px] text-ink-muted">
               {card.title}
             </span>
@@ -304,7 +321,7 @@ function Card({
           </span>
         </div>
       ) : (
-        /* Hydrated / pinned (§13.2): title row + count-and-ops row. */
+        /* Hydrated (§13.2): title row + count-and-ops row. */
         <div className="px-3.5 pt-2.5 pb-2">
           <button
             type="button"
@@ -313,11 +330,7 @@ function Card({
             title={expanded ? "Collapse" : "Show the passages underneath"}
             aria-expanded={expanded}
           >
-            {isPinned && (
-              <span className="shrink-0 pt-1 text-pin-amber" aria-label="Pinned">
-                <PinGlyph filled />
-              </span>
-            )}
+            {pinMark && <span className="pt-1">{pinMark}</span>}
             {/* Wrap instead of truncate — one clipped line turned every long
                 work title into "…Will and Idea (Vo". Two lines covers the
                 longest shelf titles. */}
@@ -327,12 +340,12 @@ function Card({
             <span className="pt-1">{expandChevron}</span>
           </button>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {card.passageCount > 0 && (
+            {card.linkedCount > 0 && (
               <span
                 className="font-mono text-[10px] text-ink-faint"
                 title={`≈${card.tokenCost.toLocaleString()} tokens in context`}
               >
-                {card.passageCount} passage{card.passageCount === 1 ? "" : "s"}
+                {loadedCount(card)}
               </span>
             )}
             <span className={`ml-auto ${opsClass}`}>
@@ -407,13 +420,15 @@ export function MemoryPanel({
   cards,
   budget,
   recentOps,
+  now,
   onOp,
   onOpenSettings,
   onOpenTimeline,
   onOpenLibrary,
   flashItemId,
+  className,
 }: MemoryPanelProps) {
-  const pct = Math.min(100, Math.round((budget.used / budget.total) * 100));
+  const pct = memoryPercent(budget);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
 
@@ -444,13 +459,13 @@ export function MemoryPanel({
 
   const ordered = [...cards].sort((a, b) => {
     const rank = (c: WorkingMemoryCard) =>
-      c.state === "pinned" ? 0 : c.state === "hydrated" ? 1 : 2;
+      c.pinned ? 0 : c.state === "hydrated" ? 1 : 2;
     return rank(a) - rank(b);
   });
 
   return (
     <aside
-      className={`relative flex w-[340px] shrink-0 flex-col border-l border-structure-strong bg-paper-recessed transition-colors ${
+      className={`relative flex-col border-structure-strong bg-paper-recessed transition-colors lg:w-[340px] lg:shrink-0 lg:border-l ${className} ${
         dragOver ? "bg-verdigris-wash" : ""
       }`}
       onDragOver={(e) => {
@@ -575,11 +590,11 @@ export function MemoryPanel({
                 key={`${op.createdAt}-${i}`}
                 className="flex items-baseline justify-between gap-3 text-xs text-ink-muted"
               >
-                <span className="truncate">
+                <span className="line-clamp-2 min-w-0" title={op.reason.replace(/\*/g, "")}>
                   <Emphasized text={op.reason} />
                 </span>
                 <span className="shrink-0 font-mono text-[10px] text-ink-faint">
-                  {formatRelativeTime(op.createdAt)}
+                  {formatRelativeTime(op.createdAt, now)}
                 </span>
               </li>
             ))}

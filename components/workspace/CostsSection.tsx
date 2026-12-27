@@ -44,7 +44,7 @@ export function CostsSection() {
 
   if (!data) {
     return (
-      <p className="text-xs leading-relaxed text-ink/45">Loading spend…</p>
+      <p className="text-xs leading-relaxed text-ink-faint">Loading spend…</p>
     );
   }
 
@@ -57,7 +57,7 @@ export function CostsSection() {
     <div>
       <div className="flex items-baseline justify-between">
         <span className="text-sm text-ink">Spend</span>
-        <span className="font-mono text-[10px] text-ink/50">
+        <span className="font-mono text-[10px] text-ink-faint">
           ${data.totalUsd.toFixed(2)} of ${data.capUsd.toFixed(2)}
         </span>
       </div>
@@ -68,7 +68,7 @@ export function CostsSection() {
         />
       </div>
       {atCap && (
-        <p className="mt-1.5 text-xs leading-relaxed text-ink/45">
+        <p className="mt-1.5 text-xs leading-relaxed text-ink-faint">
           Spend cap reached — paid calls are refused until MAX_SPEND_USD is raised.
         </p>
       )}
@@ -77,7 +77,7 @@ export function CostsSection() {
         <div className="mt-5 border-t border-structure pt-3">
           <table className="w-full text-xs">
             <thead>
-              <tr className="text-ink/40">
+              <tr className="text-ink-faint">
                 <th className="pb-1.5 text-left font-normal font-mono text-[10px] uppercase tracking-wide">
                   Job
                 </th>
@@ -92,11 +92,11 @@ export function CostsSection() {
             <tbody>
               {data.byJob.map((j) => (
                 <tr key={j.job} className="border-t border-structure">
-                  <td className="py-1.5 font-mono text-[11px] text-ink/70">
+                  <td className="py-1.5 font-mono text-[11px] text-ink-muted">
                     {j.job}
                   </td>
-                  <td className="py-1.5 text-right text-ink/60">{j.calls}</td>
-                  <td className="py-1.5 text-right font-mono text-[11px] text-ink/70">
+                  <td className="py-1.5 text-right text-ink-muted">{j.calls}</td>
+                  <td className="py-1.5 text-right font-mono text-[11px] text-ink-muted">
                     {j.costUsd.toFixed(3)}
                   </td>
                 </tr>

@@ -63,7 +63,12 @@ interface ConversationProps {
   onApproveInterrupt: () => void;
   onCancelInterrupt: () => void;
   onChipClick: (passageId: string) => void;
+  /** Layout classes: on a narrow screen one surface shows at a time. */
+  className: string;
 }
+
+/** This close to the end counts as being there. */
+const NEAR_END_PX = 120;
 
 const BEHAVIOR_LABEL: Record<string, string> = {
   "cross-thinker": "side-by-side hydration",
@@ -188,8 +193,9 @@ function CitationChip({
       >
         {inline ? "§" : label}
       </button>
+      {/* Too wide for a small screen, where a tap opens the passage anyway. */}
       {open && (
-        <span className="absolute bottom-full left-0 z-30 mb-2 block w-80 max-w-sm rounded-lg border border-structure-strong bg-white p-3 text-left shadow-lg">
+        <span className="absolute bottom-full left-0 z-30 mb-2 hidden w-80 lg:block max-w-sm rounded-lg border border-structure-strong bg-white p-3 text-left shadow-lg">
           <span className="block font-mono text-[10px] text-ink-faint">
             {preview
               ? `${preview.author} · ${preview.workTitle} §${preview.ordinal}`
@@ -251,6 +257,7 @@ export function Conversation({
   onApproveInterrupt,
   onCancelInterrupt,
   onChipClick,
+  className,
 }: ConversationProps) {
   const [draft, setDraft] = useState("");
   // Keep the empty state compact while still letting the generated prompt set
@@ -260,6 +267,12 @@ export function Conversation({
     starterPrompts.slice(0, 3),
   );
   const scrollRef = useRef<HTMLDivElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  const lastScrollTop = useRef(0);
+  // A conversation opens at its first question. The view follows new text only
+  // once the reader asks something, and stops when they scroll up.
+  const following = useRef(false);
+  const [endInView, setEndInView] = useState(true);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -276,27 +289,68 @@ export function Conversation({
   }, [starterPrompts]);
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
-  }, [messages, pendingInterrupt]);
+    if (following.current) {
+      scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
+    }
+  }, [messages, pendingInterrupt, quotes]);
+
+  const hasMessages = messages.length > 0;
+  useEffect(() => {
+    if (!endRef.current) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setEndInView(entry?.isIntersecting ?? true),
+      { root: scrollRef.current, rootMargin: `0px 0px ${NEAR_END_PX}px 0px` },
+    );
+    observer.observe(endRef.current);
+    return () => observer.disconnect();
+  }, [hasMessages]);
+
+  const onScroll = () => {
+    const box = scrollRef.current;
+    if (!box) return;
+    const toEnd = box.scrollHeight - box.clientHeight - box.scrollTop;
+    // Direction matters: text that arrives also moves the end further away,
+    // and that must not count as the reader leaving it.
+    if (box.scrollTop < lastScrollTop.current && toEnd > 1) following.current = false;
+    else if (toEnd <= NEAR_END_PX) following.current = true;
+    lastScrollTop.current = box.scrollTop;
+  };
+
+  const goToEnd = () => {
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    endRef.current?.scrollIntoView({ block: "end", behavior: calm ? "auto" : "smooth" });
+  };
+
+  const ask = (text: string) => {
+    following.current = true;
+    onSend(text);
+  };
+
+  const questions = messages.filter((m) => m.role === "user");
 
   const canSend = ingestionDone && !busy;
   const submit = () => {
     const text = draft.trim();
     if (!text || !canSend) return;
-    onSend(text);
+    ask(text);
     setDraft("");
   };
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col bg-paper">
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-10 py-12">
+    <main className={`relative min-h-0 min-w-0 flex-1 flex-col bg-paper ${className}`}>
+      {questions[0] && <h1 className="sr-only">{questions[0].content}</h1>}
+      <div
+        ref={scrollRef}
+        onScroll={onScroll}
+        className="flex-1 overflow-y-auto px-5 py-8 sm:px-10 sm:py-12"
+      >
         {messages.length === 0 ? (
           <div className="flex min-h-full min-w-0 justify-center">
             <div className="flex min-h-full min-w-0 max-w-xl flex-1 flex-col items-center pt-10 text-center sm:pt-14">
               <div className="mx-auto mb-6 h-px w-10 bg-structure-strong" />
-              <p className="shrink-0 font-corpus text-[2.25rem] leading-[1.25] text-ink">
+              <h1 className="shrink-0 font-corpus text-[1.75rem] leading-[1.25] font-normal text-ink sm:text-[2.25rem]">
                 {promiseLine}
-              </p>
+              </h1>
               <div className="mx-auto mt-6 h-px w-10 bg-structure-strong" />
 
               <div className="mt-10 min-h-0 w-full flex-1 overflow-y-auto pb-8 text-left sm:mt-12">
@@ -318,7 +372,7 @@ export function Conversation({
                     <button
                       key={i}
                       type="button"
-                      onClick={() => canSend && onSend(p.prompt)}
+                      onClick={() => canSend && ask(p.prompt)}
                       className="mb-4 block w-full rounded-lg border border-structure-strong bg-white px-4 py-3.5 text-left shadow-[0_1px_0_0_rgba(31,35,40,0.03)] transition-all hover:border-ink-faint hover:shadow-sm last:mb-0"
                     >
                       <RichText
@@ -388,7 +442,10 @@ export function Conversation({
                       <p>{m.failure.notice}</p>
                       <button
                         type="button"
-                        onClick={() => onRetry(m)}
+                        onClick={() => {
+                          following.current = true;
+                          onRetry(m);
+                        }}
                         disabled={busy}
                         className="btn-secondary mt-2.5 disabled:cursor-not-allowed"
                       >
@@ -399,11 +456,23 @@ export function Conversation({
                 </div>
               ),
             )}
+            <div ref={endRef} aria-hidden="true" />
           </div>
         )}
       </div>
 
-      <div className="border-t border-structure-strong px-10 py-5">
+      <div className="relative border-t border-structure-strong px-5 py-4 sm:px-10 sm:py-5">
+        {questions.length > 1 && !endInView && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-full flex justify-center pb-3">
+            <button
+              type="button"
+              onClick={goToEnd}
+              className="pointer-events-auto rounded-full border border-structure-strong bg-paper px-3 py-1.5 text-[12px] font-medium text-ink-muted transition-colors hover:text-ink"
+            >
+              Latest answer
+            </button>
+          </div>
+        )}
         <div className="mx-auto max-w-2xl">
           {pendingInterrupt && (
             <div className="mb-3 rounded-lg border border-verdigris/40 bg-verdigris-wash px-4 py-3">
@@ -424,7 +493,10 @@ export function Conversation({
               <div className="mt-2.5 flex gap-2">
                 <button
                   type="button"
-                  onClick={onApproveInterrupt}
+                  onClick={() => {
+                    following.current = true;
+                    onApproveInterrupt();
+                  }}
                   className="btn-primary"
                 >
                   Bring it in
@@ -465,7 +537,7 @@ export function Conversation({
                   ? "Ask across the shelf…"
                   : "The shelf is still filling — hang tight."
               }
-              className="flex-1 bg-transparent font-corpus text-[15px] text-ink outline-none placeholder:text-ink-faint disabled:cursor-not-allowed"
+              className="min-w-0 flex-1 bg-transparent font-corpus text-[15px] text-ink outline-none placeholder:text-ink-faint disabled:cursor-not-allowed"
             />
             <button
               type="button"
@@ -491,6 +563,6 @@ export function Conversation({
           </div>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

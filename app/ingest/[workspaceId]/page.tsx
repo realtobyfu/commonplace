@@ -106,7 +106,7 @@ export default function IngestPage({
         <h1 className="font-corpus text-3xl">
           {done ? "The shelf is ready." : "Reading the corpus…"}
         </h1>
-        <p className="mt-2 flex gap-6 text-sm text-ink/60">
+        <p className="mt-2 flex gap-6 text-sm text-ink-muted">
           <span>{formatElapsed(elapsed)} elapsed</span>
           <span className="font-mono text-xs leading-5">
             ${costUsd.toFixed(3)} spent
@@ -135,7 +135,7 @@ export default function IngestPage({
         <ul className="divide-y divide-structure border-y border-structure">
           {[...byAuthor.entries()].map(([author, authorWorks]) => (
             <li key={author} className="py-3">
-              <p className="text-xs uppercase tracking-wide text-ink/50">
+              <p className="text-xs uppercase tracking-wide text-ink-faint">
                 {author}
               </p>
               <ul className="mt-1 space-y-1">
@@ -150,14 +150,14 @@ export default function IngestPage({
                           ? "text-ink"
                           : READING_STATUSES.has(w.status)
                             ? "text-verdigris"
-                            : "text-ink/40"
+                            : "text-ink-faint"
                       }`}
                     >
                       {w.title}
                       {READING_STATUSES.has(w.status) ? " …" : ""}
                     </span>
                     {w.passages > 0 && (
-                      <span className="font-mono text-xs text-ink/50">
+                      <span className="font-mono text-xs text-ink-faint">
                         {w.passages} passages
                       </span>
                     )}
@@ -170,7 +170,7 @@ export default function IngestPage({
       </section>
 
       <section aria-label="Recent milestones" aria-live="polite">
-        <ul className="space-y-2 text-sm text-ink/70">
+        <ul className="space-y-2 text-sm text-ink-muted">
           {milestones.map((m, i) => (
             <li key={`${m.at}-${i}`} className={i === 0 ? "text-ink" : ""}>
               <DomainMessage text={m.message} />

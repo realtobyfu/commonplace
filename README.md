@@ -69,7 +69,9 @@ pnpm dev
 ```
 
 Verify the plumbing: `pnpm tsx scripts/run-hello.ts` runs a trivial workflow;
-its trace appears in Jaeger at <http://localhost:16686>.
+its trace appears in Jaeger at <http://localhost:16686>. Set
+`NEXT_PUBLIC_TRACE_BASE_URL` to that address and each entry in the activity
+timeline links to its trace.
 
 ### Open a workspace
 

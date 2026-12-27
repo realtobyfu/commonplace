@@ -85,7 +85,7 @@ export function PassageOverlay({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center bg-ink/25 p-8"
+      className="fixed inset-0 z-30 flex items-center justify-center bg-ink/25 p-3 sm:p-8"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -95,7 +95,7 @@ export function PassageOverlay({
         className="flex max-h-[78vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-structure-strong bg-paper shadow-[0_8px_40px_rgba(22,25,29,0.18)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-4 border-b border-structure bg-paper-recessed/60 px-7 py-4">
+        <div className="flex items-center justify-between gap-4 border-b border-structure bg-paper-recessed/60 px-5 py-4 sm:px-7">
           <div className="min-w-0">
             <p className="truncate font-corpus text-[17px] text-ink italic">
               {passage.workTitle}
@@ -132,7 +132,7 @@ export function PassageOverlay({
             </svg>
           </button>
         </div>
-        <div className="overflow-y-auto px-8 py-6">
+        <div className="overflow-y-auto px-5 py-6 sm:px-8">
           {reflowSource(passage.text).map((para, i) => (
             <p
               key={i}
