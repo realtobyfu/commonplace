@@ -4,6 +4,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { getPack } from "@/domain-packs";
 import { db, schema } from "@/lib/db";
 import { isReadOnlyDemo } from "@/lib/env";
+import { readBody, workspaceBody } from "@/lib/validation";
 
 /**
  * POST /api/workspaces — create a workspace for a pack; kicks off the
@@ -18,8 +19,9 @@ export async function POST(request: Request) {
     );
   }
 
-  const body = (await request.json().catch(() => ({}))) as { packId?: string };
-  const packId = body.packId ?? "philosophy";
+  const body = await readBody(request, workspaceBody);
+  if (body.error) return body.error;
+  const { packId } = body.data;
 
   let pack;
   try {

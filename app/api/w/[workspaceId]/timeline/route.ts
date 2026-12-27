@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { desc, eq } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
+import { rejectBadId } from "@/lib/validation";
 
 /**
  * GET /api/w/:id/timeline (§14) — the in-product activity timeline.
@@ -26,6 +27,8 @@ export async function GET(
   { params }: { params: Promise<{ workspaceId: string }> },
 ) {
   const { workspaceId } = await params;
+  const badId = rejectBadId("workspace", workspaceId);
+  if (badId) return badId;
 
   const [events, memoryOps] = await Promise.all([
     db.query.events.findMany({

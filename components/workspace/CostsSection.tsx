@@ -48,7 +48,9 @@ export function CostsSection() {
     );
   }
 
-  const pct = Math.min(100, Math.round((data.totalUsd / data.capUsd) * 100));
+  // A cap of 0 means no paid calls at all, so the bar is full.
+  const pct =
+    data.capUsd === 0 ? 100 : Math.min(100, Math.round((data.totalUsd / data.capUsd) * 100));
   const atCap = data.totalUsd >= data.capUsd;
 
   return (

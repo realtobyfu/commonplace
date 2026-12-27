@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { count, eq } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
+import { rejectBadId } from "@/lib/validation";
 
 /** All concept cards in a workspace's pack, annotated with live memory state. */
 export async function GET(
@@ -8,6 +9,8 @@ export async function GET(
   { params }: { params: Promise<{ workspaceId: string }> },
 ) {
   const { workspaceId } = await params;
+  const badId = rejectBadId("workspace", workspaceId);
+  if (badId) return badId;
   const workspace = await db.query.workspaces.findFirst({
     where: eq(schema.workspaces.id, workspaceId),
   });

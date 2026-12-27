@@ -184,3 +184,32 @@ It finds 10 of 31.
   answer or claim is cited.
 - **Not tested:** whether the new prompt wording reduces misquotation. That needs
   a model key. `pnpm tsx eval/quotes.ts` gives the number to compare.
+
+## Working notes 2026-12: turn reliability (not yet reviewed by Tobias)
+
+- **A memory conflict is retried, not reported.** Pinning a card while the
+  router was working made the turn fail, and the question was lost. Memory is
+  now read after routing, and reading, planning and saving run again if another
+  change lands in between, up to three times. That step only does arithmetic
+  and database work, so repeating it costs nothing. The question is stored once
+  and no model call is repeated. The reader's own memory changes use the same
+  retry.
+- **A turn outlives its connection.** Closing the tab used to discard the
+  answer. The turn now runs to its end and stores its frames. If only the
+  connection drops, the page fetches the missing frames, for up to two minutes,
+  before it says that anything failed.
+- **An unfinished answer is not stored.** A stream that ends without a finish
+  reason, or with no text, is a failure. An answer that reached the output
+  limit is kept and says that it was cut short. The cost is recorded in every
+  case, by estimate if the provider sent no counts. The estimate leaves out
+  hidden reasoning, so it is low.
+- **Readers see one of three fixed sentences.** Raw errors go to the server log
+  only. "Try again" starts a new turn. The failed turn's question stays stored,
+  so after a reload the question can appear twice.
+- **Input is checked first.** Malformed ids and bodies get a 400, unknown
+  workspaces a 404, before anything is written. Questions are limited to 2,000
+  characters: about 500 tokens, far above any stored question, and low enough
+  that a question cannot crowd out the evidence.
+- **A spending cap that is not a number falls back to 25.** `MAX_SPEND_USD=$5`
+  used to switch the cap off. 0 now means no paid calls.
+- **Not changed:** asking, pinning and settings stay open on the hosted demo.

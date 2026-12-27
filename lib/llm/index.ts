@@ -1,6 +1,9 @@
 import { trace } from "@opentelemetry/api";
+import { countPromptTokens } from "@/lib/workspace/promptBudget";
 import { assertUnderSpendCap, recordCost } from "./cost";
+import { EmptyAnswerError, StreamInterruptedError } from "./errors";
 import { computeCostUsd, isReasoningModel, routing, type JobKind } from "./routing";
+import { CompletionStream } from "./sse";
 
 /**
  * Provider abstraction (§15). `chat` routes a job to its configured provider,
@@ -166,14 +169,23 @@ export async function chat(job: JobKind, opts: ChatOptions): Promise<ChatResult>
 export interface StreamHandle {
   /** Async iterator of text deltas. */
   deltas: AsyncGenerator<string, void, unknown>;
-  /** Resolves after the stream ends, with final usage + metered cost. */
-  result: Promise<ChatResult>;
+  /**
+   * Resolves after a finished stream, with final usage + metered cost.
+   * Rejects with the error that `deltas` throws.
+   */
+  result: Promise<StreamResult>;
+}
+
+export interface StreamResult extends ChatResult {
+  /** The model reached its output limit, so the text stops mid-thought. */
+  cutShort: boolean;
 }
 
 /**
  * Streaming chat for the synthesis job (§11 step 3). Groq only — the
  * synthesis route is Groq per H4, and Ollama never streams in this app.
- * Cost is metered from the terminal usage chunk, same table as chat().
+ * Cost is recorded for every request the provider accepted, however the
+ * stream ends: from its usage frame, or else from an estimate.
  */
 export async function chatStream(
   job: JobKind,
@@ -214,56 +226,37 @@ export async function chatStream(
     throw new Error(`Groq ${res.status}: ${(await res.text()).slice(0, 300)}`);
   }
 
-  let resolveResult!: (r: ChatResult) => void;
+  let resolveResult!: (r: StreamResult) => void;
   let rejectResult!: (e: unknown) => void;
-  const result = new Promise<ChatResult>((resolve, reject) => {
+  const result = new Promise<StreamResult>((resolve, reject) => {
     resolveResult = resolve;
     rejectResult = reject;
   });
+  // A caller that stops at the error from `deltas` never awaits this promise.
+  result.catch(() => undefined);
 
-  const body = res.body;
-  async function* deltas(): AsyncGenerator<string, void, unknown> {
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let inputTokens = 0;
-    let outputTokens = 0;
+  /** Record what the request cost. Never throws: the answer matters more. */
+  const meter = async (reply: CompletionStream, text: string) => {
+    // Hidden reasoning is not in the text, so an estimate is on the low side.
+    const { inputTokens, outputTokens } = reply.usage ?? {
+      inputTokens: countPromptTokens(`${opts.system ?? ""}\n${opts.prompt}`),
+      outputTokens: countPromptTokens(text),
+    };
+    const costUsd = computeCostUsd(route.model, inputTokens, outputTokens);
+    span.setAttributes({
+      "llm.provider": "groq",
+      "llm.model": route.model,
+      "llm.input_tokens": inputTokens,
+      "llm.output_tokens": outputTokens,
+      "llm.usage_estimated": reply.usage === null,
+      "llm.cost_usd": costUsd,
+      "llm.finish_reason": reply.finishReason ?? "none",
+      "llm.prompt_chars": opts.prompt.length + (opts.system?.length ?? 0),
+      "llm.latency_ms": performance.now() - startedAt,
+      "llm.time_to_first_token_ms":
+        firstTokenAt === null ? -1 : firstTokenAt - startedAt,
+    });
     try {
-      for await (const chunk of body) {
-        buffer += decoder.decode(chunk as Uint8Array, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const line of lines) {
-          const data = line.replace(/^data: ?/, "").trim();
-          if (!data || data === "[DONE]" || !line.startsWith("data:")) continue;
-          const parsed = JSON.parse(data) as {
-            choices?: Array<{ delta?: { content?: string } }>;
-            usage?: { prompt_tokens?: number; completion_tokens?: number };
-            x_groq?: { usage?: { prompt_tokens?: number; completion_tokens?: number } };
-          };
-          const usage = parsed.usage ?? parsed.x_groq?.usage;
-          if (usage) {
-            inputTokens = usage.prompt_tokens ?? inputTokens;
-            outputTokens = usage.completion_tokens ?? outputTokens;
-          }
-          const delta = parsed.choices?.[0]?.delta?.content;
-          if (delta) {
-            if (firstTokenAt === null) firstTokenAt = performance.now();
-            yield delta;
-          }
-        }
-      }
-      const costUsd = computeCostUsd(route.model, inputTokens, outputTokens);
-      span.setAttributes({
-        "llm.provider": "groq",
-        "llm.model": route.model,
-        "llm.input_tokens": inputTokens,
-        "llm.output_tokens": outputTokens,
-        "llm.cost_usd": costUsd,
-        "llm.prompt_chars": opts.prompt.length + (opts.system?.length ?? 0),
-        "llm.latency_ms": performance.now() - startedAt,
-        "llm.time_to_first_token_ms":
-          firstTokenAt === null ? -1 : firstTokenAt - startedAt,
-      });
       await recordCost({
         workspaceId: opts.workspaceId,
         job,
@@ -273,19 +266,51 @@ export async function chatStream(
         outputTokens,
         costUsd,
       });
-      resolveResult({
-        text: "",
-        model: route.model,
-        provider: "groq",
-        inputTokens,
-        outputTokens,
-        costUsd,
-      });
     } catch (err) {
-      rejectResult(err);
+      console.error("[llm] could not record the cost of a stream:", err);
+    }
+    return { inputTokens, outputTokens, costUsd };
+  };
+
+  const body = res.body;
+  async function* deltas(): AsyncGenerator<string, void, unknown> {
+    const decoder = new TextDecoder();
+    const reply = new CompletionStream();
+    let text = "";
+    let failure: unknown = new StreamInterruptedError("The reader stopped before the end.");
+    try {
+      for await (const chunk of body) {
+        for (const delta of reply.push(decoder.decode(chunk as Uint8Array, { stream: true }))) {
+          firstTokenAt ??= performance.now();
+          text += delta;
+          yield delta;
+        }
+      }
+      for (const delta of reply.end()) {
+        text += delta;
+        yield delta;
+      }
+      if (reply.error) throw new StreamInterruptedError(`Provider error: ${reply.error}`);
+      if (!reply.finishReason && !reply.sawDone) throw new StreamInterruptedError();
+      if (text.trim() === "") throw new EmptyAnswerError();
+      failure = null;
+    } catch (err) {
+      failure = err;
       throw err;
     } finally {
+      const cost = await meter(reply, text);
       span.end();
+      if (failure) {
+        rejectResult(failure);
+      } else {
+        resolveResult({
+          text,
+          model: route.model,
+          provider: "groq",
+          ...cost,
+          cutShort: reply.finishReason === "length",
+        });
+      }
     }
   }
 

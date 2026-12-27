@@ -1,5 +1,6 @@
 import { asc, desc, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
+import { isUuid } from "@/lib/validation";
 import { resolveSettings, type WorkspaceSettings } from "./settings";
 
 /**
@@ -54,6 +55,7 @@ export interface WorkspaceState {
 export async function loadWorkspaceState(
   workspaceId: string,
 ): Promise<WorkspaceState | null> {
+  if (!isUuid(workspaceId)) return null;
   const workspace = await db.query.workspaces.findFirst({
     where: eq(schema.workspaces.id, workspaceId),
   });

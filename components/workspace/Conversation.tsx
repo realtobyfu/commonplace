@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { MAX_QUESTION_CHARS } from "@/lib/limits";
 import { stripSummaryPreamble } from "@/lib/workspace/summaryText";
 import type { QuoteCheck } from "@/lib/workspace/quotes";
 import { QuoteChecks } from "./QuoteChecks";
@@ -26,8 +27,8 @@ export interface ChatMessage {
   content: string;
   provenance: ProvenanceChipData[];
   streaming: boolean;
-  /** The turn ended without an answer; `content` is a notice, not prose. */
-  failed?: boolean;
+  /** The turn ended without a finished answer; `content` is what arrived. */
+  failure?: { notice: string; question: string; userMsgId: string };
 }
 
 export interface StarterPrompt {
@@ -40,6 +41,8 @@ export interface PendingInterrupt {
   text: string;
   userMsgId: string;
   idempotencyKey: string;
+  /** Number of the interrupt frame; the approved turn continues after it. */
+  sequence: number;
   label: string;
   itemCount: number;
   incomingTokens: number;
@@ -55,6 +58,7 @@ interface ConversationProps {
   statusLine: string | null;
   busy: boolean;
   onSend: (text: string) => void;
+  onRetry: (failed: ChatMessage) => void;
   pendingInterrupt: PendingInterrupt | null;
   onApproveInterrupt: () => void;
   onCancelInterrupt: () => void;
@@ -242,6 +246,7 @@ export function Conversation({
   statusLine,
   busy,
   onSend,
+  onRetry,
   pendingInterrupt,
   onApproveInterrupt,
   onCancelInterrupt,
@@ -370,13 +375,26 @@ export function Conversation({
                     chips={m.provenance}
                     onChipClick={onChipClick}
                   />
-                  {!m.streaming && !m.failed && m.content.trim() !== "" && (
+                  {!m.streaming && !m.failure && m.content.trim() !== "" && (
                     <>
                       {m.provenance.length === 0 && (
                         <p className="mt-3 text-[12px] text-ink-faint">No passages cited.</p>
                       )}
                       <QuoteChecks checks={quotes[m.id] ?? []} onOpenPassage={onChipClick} />
                     </>
+                  )}
+                  {m.failure && (
+                    <div className="mt-3 text-[14px] text-ink-muted" role="alert">
+                      <p>{m.failure.notice}</p>
+                      <button
+                        type="button"
+                        onClick={() => onRetry(m)}
+                        disabled={busy}
+                        className="btn-secondary mt-2.5 disabled:cursor-not-allowed"
+                      >
+                        Try again
+                      </button>
+                    </div>
                   )}
                 </div>
               ),
@@ -440,6 +458,7 @@ export function Conversation({
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && submit()}
+              maxLength={MAX_QUESTION_CHARS}
               disabled={!ingestionDone}
               placeholder={
                 ingestionDone

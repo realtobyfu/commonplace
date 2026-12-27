@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { QuoteCheck } from "@/lib/workspace/quotes";
+import { GENERIC_ANSWER_ERROR } from "@/lib/workspace/readerError";
 import type { WorkspaceState } from "@/lib/workspace/state";
 import type { WorkspaceSettings } from "@/lib/workspace/settings";
+import { followTurn, type TurnFrame } from "@/lib/workspace/turnStream";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { Conversation, type ChatMessage, type PendingInterrupt } from "./Conversation";
 import { ConceptLibrary } from "./ConceptLibrary";
@@ -26,26 +28,7 @@ interface WorkspaceShellProps {
   workLabel: string;
 }
 
-interface SseFrame {
-  type: string;
-  [key: string]: unknown;
-}
-
-function parseSseChunk(buffer: string): { frames: SseFrame[]; rest: string } {
-  const frames: SseFrame[] = [];
-  const parts = buffer.split("\n\n");
-  const rest = parts.pop() ?? "";
-  for (const part of parts) {
-    const dataLine = part.split("\n").find((l) => l.startsWith("data:"));
-    if (!dataLine) continue;
-    try {
-      frames.push(JSON.parse(dataLine.slice(5).trim()) as SseFrame);
-    } catch {
-      // partial frame — ignore
-    }
-  }
-  return { frames, rest };
-}
+const MEMORY_OP_FAILED = "That change did not save. Try again.";
 
 export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
   const [messages, setMessages] = useState<ChatMessage[]>(
@@ -83,13 +66,16 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
   }, [state.workspace.id]);
 
   // An extra under each answer: if it fails, the page simply does without it.
-  const loadQuotes = useCallback(async () => {
-    const res = await fetch(`/api/w/${state.workspace.id}/quotes`).catch(() => null);
-    const body = res?.ok
-      ? ((await res.json().catch(() => null)) as { quotes: Record<string, QuoteCheck[]> } | null)
-      : null;
-    if (body) setQuotes(body.quotes);
-  }, [state.workspace.id]);
+  const loadQuotes = useCallback(
+    () =>
+      fetch(`/api/w/${state.workspace.id}/quotes`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((body: { quotes: Record<string, QuoteCheck[]> } | null) => {
+          if (body) setQuotes(body.quotes);
+        })
+        .catch(() => undefined),
+    [state.workspace.id],
+  );
 
   const hasMessages = state.messages.length > 0;
   useEffect(() => {
@@ -112,147 +98,113 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
   const send = useCallback(
     async (
       text: string,
-      opts: { approveLargeLoads?: boolean; idempotencyKey?: string } = {},
+      opts: {
+        /** The question is already on screen as this message. */
+        userMsgId?: string;
+        /** The reader approved a large load; continues the same turn. */
+        approved?: { idempotencyKey: string; sequence: number };
+      } = {},
     ) => {
       if (busy) return;
       setBusy(true);
       setPendingInterrupt(null);
-      const approving = opts.approveLargeLoads === true;
-      const idempotencyKey = opts.idempotencyKey ?? crypto.randomUUID();
-
-      // On the initial send, optimistically show the user's message; on an
-      // approval re-send the user bubble is already on screen, so only add a
-      // fresh streaming draft.
-      const userMsgId = `local-${Date.now()}`;
+      const { approved } = opts;
+      const idempotencyKey = approved?.idempotencyKey ?? crypto.randomUUID();
+      const userMsgId = opts.userMsgId ?? `local-${Date.now()}`;
       const draftId = `draft-${Date.now()}`;
+      const updateDraft = (change: (draft: ChatMessage) => ChatMessage) =>
+        setMessages((prev) => prev.map((m) => (m.id === draftId ? change(m) : m)));
+      const fail = (notice: string) =>
+        updateDraft((m) => ({
+          ...m,
+          streaming: false,
+          failure: { notice, question: text, userMsgId },
+        }));
+
       setMessages((prev) => [
         ...prev,
-        ...(approving
+        ...(opts.userMsgId
           ? []
-          : [
-              {
-                id: userMsgId,
-                role: "user",
-                content: text,
-                provenance: [],
-                streaming: false,
-              } as ChatMessage,
-            ]),
+          : [{ id: userMsgId, role: "user", content: text, provenance: [], streaming: false }]),
         { id: draftId, role: "assistant", content: "", provenance: [], streaming: true },
       ]);
 
+      const applyFrame = (frame: TurnFrame) => {
+        switch (frame.type) {
+          case "interrupt":
+            // H5 pause-and-ask: nothing was persisted. Drop the empty
+            // draft and surface a confirm affordance referencing this
+            // same question, which the user can approve or cancel.
+            setStatusLine(null);
+            setMessages((prev) => prev.filter((m) => m.id !== draftId));
+            setPendingInterrupt({
+              text,
+              userMsgId,
+              idempotencyKey,
+              sequence: Number(frame.sequence ?? 0),
+              label: String(frame.label ?? "a large load"),
+              itemCount: Number(frame.itemCount ?? 1),
+              incomingTokens: Number(frame.incomingTokens ?? 0),
+            });
+            break;
+          case "status":
+            setStatusLine(String(frame.message ?? ""));
+            break;
+          case "memory_op":
+            setRecentOps((prev) =>
+              [
+                {
+                  op: String(frame.op),
+                  reason: String(frame.reason),
+                  createdAt: new Date().toISOString(),
+                },
+                ...prev,
+              ].slice(0, 6),
+            );
+            scheduleRefresh(); // cards unfold/condense while the answer streams
+            break;
+          case "answer_delta":
+            setStatusLine(null);
+            updateDraft((m) => ({ ...m, content: m.content + String(frame.text ?? "") }));
+            break;
+          case "done":
+            // Replace the raw streamed accumulation with the server's
+            // checked text: its citation markers are in one shape and name
+            // only passages that were in memory.
+            updateDraft((m) => ({
+              ...m,
+              id: String(frame.messageId ?? draftId),
+              content: String(frame.content ?? m.content),
+              provenance: (frame.provenance ?? []) as ChatMessage["provenance"],
+              streaming: false,
+            }));
+            break;
+          case "error":
+            fail(String(frame.message ?? GENERIC_ANSWER_ERROR));
+            break;
+        }
+      };
+
       try {
-        const res = await fetch(`/api/w/${state.workspace.id}/messages`, {
+        const response = await fetch(`/api/w/${state.workspace.id}/messages`, {
           method: "POST",
           headers: {
             "content-type": "application/json",
             "idempotency-key": idempotencyKey,
           },
-          body: JSON.stringify({
-            content: text,
-            approveLargeLoads: approving,
-            idempotencyKey,
-          }),
+          body: JSON.stringify({ content: text, approveLargeLoads: approved !== undefined }),
         });
-        if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const { frames, rest } = parseSseChunk(buffer);
-          buffer = rest;
-          for (const frame of frames) {
-            if (frame.type === "interrupt") {
-              // H5 pause-and-ask: nothing was persisted. Drop the empty
-              // draft and surface a confirm affordance referencing this
-              // same question, which the user can approve or cancel.
-              setStatusLine(null);
-              setMessages((prev) => prev.filter((m) => m.id !== draftId));
-              setPendingInterrupt({
-                text,
-                userMsgId,
-                idempotencyKey,
-                label: String(frame.label ?? "a large load"),
-                itemCount: Number(frame.itemCount ?? 1),
-                incomingTokens: Number(frame.incomingTokens ?? 0),
-              });
-            } else if (frame.type === "status") {
-              setStatusLine(String(frame.message ?? ""));
-            } else if (frame.type === "memory_op") {
-              setRecentOps((prev) =>
-                [
-                  {
-                    op: String(frame.op),
-                    reason: String(frame.reason),
-                    createdAt: new Date().toISOString(),
-                  },
-                  ...prev,
-                ].slice(0, 6),
-              );
-              scheduleRefresh(); // cards unfold/condense while the answer streams
-            } else if (frame.type === "answer_delta") {
-              setStatusLine(null);
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === draftId
-                    ? { ...m, content: m.content + String(frame.text ?? "") }
-                    : m,
-                ),
-              );
-            } else if (frame.type === "done") {
-              // Replace the raw streamed accumulation with the server's
-              // checked text: its citation markers are in one shape and name
-              // only passages that were in memory.
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === draftId
-                    ? {
-                        ...m,
-                        id: String(frame.messageId ?? draftId),
-                        content: String(frame.content ?? m.content),
-                        provenance: (frame.provenance ?? []) as ChatMessage["provenance"],
-                        streaming: false,
-                      }
-                    : m,
-                ),
-              );
-            } else if (frame.type === "error") {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === draftId
-                    ? {
-                        ...m,
-                        content:
-                          m.content ||
-                          `Something interrupted the answer: ${String(frame.message ?? "unknown")}`,
-                        streaming: false,
-                        failed: true,
-                      }
-                    : m,
-                ),
-              );
-            }
-          }
-        }
-      } catch (err) {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === draftId
-              ? {
-                  ...m,
-                  content:
-                    m.content ||
-                    `The answer never arrived — ${err instanceof Error ? err.message : "connection lost"}.`,
-                  streaming: false,
-                  failed: true,
-                }
-              : m,
-          ),
-        );
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        await followTurn({
+          response,
+          eventsUrl: (turnId, after) =>
+            `/api/w/${state.workspace.id}/turns/${turnId}/events?after=${after}`,
+          onFrame: applyFrame,
+          onDisconnect: () => setStatusLine("The connection dropped. Waiting for the answer…"),
+          after: approved?.sequence,
+        });
+      } catch {
+        fail(GENERIC_ANSWER_ERROR);
       } finally {
         setStatusLine(null);
         setBusy(false);
@@ -261,6 +213,16 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
       }
     },
     [busy, loadQuotes, refreshState, scheduleRefresh, state.workspace.id],
+  );
+
+  /** Ask again after a failure: a new turn, with the question kept in place. */
+  const retry = useCallback(
+    (failed: ChatMessage) => {
+      if (busy || !failed.failure) return;
+      setMessages((prev) => prev.filter((m) => m.id !== failed.id));
+      void send(failed.failure.question, { userMsgId: failed.failure.userMsgId });
+    },
+    [busy, send],
   );
 
   /**
@@ -288,11 +250,18 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
 
   const memoryOp = useCallback(
     async (op: "pin" | "unpin" | "evict" | "hydrate", itemType: string, itemId: string) => {
-      await fetch(`/api/w/${state.workspace.id}/memory`, {
+      const res = await fetch(`/api/w/${state.workspace.id}/memory`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ op, itemType, itemId }),
-      }).catch(() => undefined);
+      }).catch(() => null);
+      if (!res?.ok) {
+        setStatusLine(MEMORY_OP_FAILED);
+        setTimeout(
+          () => setStatusLine((line) => (line === MEMORY_OP_FAILED ? null : line)),
+          5_000,
+        );
+      }
       void refreshState();
     },
     [refreshState, state.workspace.id],
@@ -300,10 +269,8 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
 
   const approveInterrupt = useCallback(() => {
     if (!pendingInterrupt) return;
-    void send(pendingInterrupt.text, {
-      approveLargeLoads: true,
-      idempotencyKey: pendingInterrupt.idempotencyKey,
-    });
+    const { text, userMsgId, idempotencyKey, sequence } = pendingInterrupt;
+    void send(text, { userMsgId, approved: { idempotencyKey, sequence } });
   }, [pendingInterrupt, send]);
 
   const cancelInterrupt = useCallback(() => {
@@ -324,7 +291,8 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
         ingestionDone={state.ingestion.done}
         statusLine={statusLine}
         busy={busy}
-        onSend={send}
+        onSend={(text) => void send(text)}
+        onRetry={retry}
         pendingInterrupt={pendingInterrupt}
         onApproveInterrupt={approveInterrupt}
         onCancelInterrupt={cancelInterrupt}

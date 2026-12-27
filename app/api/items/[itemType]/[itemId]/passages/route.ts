@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
+import { rejectBadId } from "@/lib/validation";
 import { allWorkSummaries, cardPassagesFor, workSummaries } from "@/lib/workspace/memoryStore";
 
 /**
@@ -14,6 +15,8 @@ export async function GET(
   { params }: { params: Promise<{ itemType: string; itemId: string }> },
 ) {
   const { itemType, itemId } = await params;
+  const badId = rejectBadId("item", itemId);
+  if (badId) return badId;
 
   if (itemType === "card") {
     const passages = await cardPassagesFor(itemId);

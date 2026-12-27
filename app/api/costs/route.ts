@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { count, desc, sum } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
+import { parseSpendCap } from "@/lib/llm/cost";
 
 /**
  * GET /api/costs (§15) — settings drawer cost meter data: total spend vs
@@ -8,10 +9,8 @@ import { db, schema } from "@/lib/db";
  * breakdown.
  */
 
-const DEFAULT_MAX_SPEND_USD = 25;
-
 export async function GET() {
-  const capUsd = Number(process.env.MAX_SPEND_USD ?? DEFAULT_MAX_SPEND_USD);
+  const capUsd = parseSpendCap(process.env.MAX_SPEND_USD);
 
   const totalRows = await db
     .select({ total: sum(schema.costs.costUsd) })

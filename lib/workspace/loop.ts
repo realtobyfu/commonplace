@@ -18,6 +18,7 @@ import {
   renderHistory,
   resolveSearchText,
 } from "./history";
+import { retryOnConflict } from "./conflict";
 import { keywordPassages, lexicalShortlist } from "./lexicalSearch";
 import {
   citationsInContext,
@@ -25,6 +26,7 @@ import {
   parseRouterPicks,
   stripProvenanceMarkers,
 } from "./provenance";
+import { readerError } from "./readerError";
 import { interruptsEnabled, resolveSettings } from "./settings";
 import {
   leftOutMessage,
@@ -313,6 +315,7 @@ export async function runConversationTurn(input: {
   // 1. route
   await emit({ type: "status", message: "Consulting the shelf…" });
   let picks: Array<{ type: "card" | "work"; id: string }> = [];
+  let routerFailed = false;
   try {
     picks = await routeMessage({
       packId: workspace.packId,
@@ -327,7 +330,7 @@ export async function runConversationTurn(input: {
     // but log server-side so a real router outage is diagnosable instead
     // of looking identical to a router that correctly found no coverage.
     console.error("[loop] router call failed, falling back to retrieval:", err);
-    picks = [];
+    routerFailed = true;
   }
 
   const required: RequiredItem[] = [];
@@ -359,23 +362,38 @@ export async function runConversationTurn(input: {
     }
     retrieved = required.length > 0;
   }
+  // An outage says nothing about what the cards cover, so do not claim it does.
+  const retrievalReason = routerFailed
+    ? "the router was unavailable"
+    : "no concept card covered this";
 
-  const currentSet = await loadWorkingSet(workspaceId);
-
-  // Tag each held item with its relevance to *this* question so eviction can
-  // spare a stale-but-on-topic card. Recomputed every turn; skipped wholesale
-  // when the query couldn't be embedded (relevance then stays neutral).
-  if (queryVec) {
-    const relevance = await relevanceForItems(queryVec, currentSet);
-    for (const item of currentSet) {
-      item.relevance = relevance.get(`${item.itemType}:${item.itemId}`) ?? 0;
+  // Routing took seconds, and the reader can pin or evict meanwhile, so memory
+  // is read only now. The revision comes first: a change made between the two
+  // reads is then caught when the plan is saved.
+  const readMemory = async () => {
+    const row = await db.query.workspaces.findFirst({
+      where: eq(schema.workspaces.id, workspaceId),
+      columns: { memoryRevision: true },
+    });
+    if (!row) throw new Error("Workspace disappeared during a turn.");
+    const currentSet = await loadWorkingSet(workspaceId);
+    // Tag each held item with its relevance to *this* question so eviction can
+    // spare a stale-but-on-topic card. Recomputed every turn; skipped wholesale
+    // when the query couldn't be embedded (relevance then stays neutral).
+    if (queryVec) {
+      const relevance = await relevanceForItems(queryVec, currentSet);
+      for (const item of currentSet) {
+        item.relevance = relevance.get(`${item.itemType}:${item.itemId}`) ?? 0;
+      }
     }
-  }
+    return { revision: row.memoryRevision, currentSet };
+  };
 
   // H5 interrupt policy. Sum the tokens this turn would newly hydrate (items
   // not already hydrated). If that swing exceeds the threshold and the user
   // hasn't already approved, pause and ask — nothing is persisted or loaded.
   if (!approveLargeLoads && interruptsEnabled(settings)) {
+    const { currentSet } = await readMemory();
     const hydratedKeys = new Set(
       currentSet
         .filter((i) => i.state === "hydrated")
@@ -406,9 +424,11 @@ export async function runConversationTurn(input: {
     workspaceId,
     "router",
     required.length === 0
-      ? "Looked over the shelf — nothing there covers this."
+      ? routerFailed
+        ? "The router was unavailable, and a search found nothing."
+        : "Looked over the shelf — nothing there covers this."
       : retrieved
-        ? `Retrieved ${required.length} passage${required.length === 1 ? "" : "s"} — no concept card covered this.`
+        ? `Retrieved ${required.length} passage${required.length === 1 ? "" : "s"} — ${retrievalReason}.`
         : `Chose ${required.length} source${required.length === 1 ? "" : "s"} from the shelf, starting with *${required[0]?.title}*.`,
   );
 
@@ -420,34 +440,38 @@ export async function runConversationTurn(input: {
   }
 
   // 2. plan memory + persist + narrate
-  const planned = plan({
-    currentSet,
-    required,
-    budgetTokens: settings.tokenBudget,
-    currentTurn,
-    stalenessWeight: settings.stalenessWeight,
-    relevanceWeight: settings.relevanceWeight,
-  });
-  const ops = retrieved
-    ? planned.ops.map((op) =>
-        op.op === "hydrate"
-          ? { ...op, reason: `${op.reason.replace(/\.$/, "")} — retrieved; no concept card covered this.` }
-          : op,
-      )
-    : planned.ops;
-  await persistPlan({
-    workspaceId,
-    expectedMemoryRevision: workspace.memoryRevision,
-    nextSet: planned.nextSet,
-    ops,
-    actor: "agent",
+  const { nextSet, ops } = await retryOnConflict(async () => {
+    const { revision, currentSet } = await readMemory();
+    const planned = plan({
+      currentSet,
+      required,
+      budgetTokens: settings.tokenBudget,
+      currentTurn,
+      stalenessWeight: settings.stalenessWeight,
+      relevanceWeight: settings.relevanceWeight,
+    });
+    const ops = retrieved
+      ? planned.ops.map((op) =>
+          op.op === "hydrate"
+            ? { ...op, reason: `${op.reason.replace(/\.$/, "")} — retrieved; ${retrievalReason}.` }
+            : op,
+        )
+      : planned.ops;
+    await persistPlan({
+      workspaceId,
+      expectedMemoryRevision: revision,
+      nextSet: planned.nextSet,
+      ops,
+      actor: "agent",
+    });
+    return { nextSet: planned.nextSet, ops };
   });
   for (const op of ops) {
     await emit({ type: "memory_op", ...op });
   }
 
   // 3. synthesize (streaming)
-  const ordered = orderForContext(planned.nextSet);
+  const ordered = orderForContext(nextSet);
   const renderedItems: Array<{ item: (typeof ordered)[number]; block: ContextBlock }> = [];
   for (const item of ordered) {
     const text = await renderWorkingSetItem(item);
@@ -488,6 +512,7 @@ export async function runConversationTurn(input: {
   );
 
   let fullText = "";
+  let cutShort = false;
   try {
     const stream = await chatStream("synthesis", {
       system: pack.prompts.answerSystem,
@@ -503,19 +528,19 @@ export async function runConversationTurn(input: {
       fullText += delta;
       await emit({ type: "answer_delta", text: delta });
     }
-    await stream.result;
+    ({ cutShort } = await stream.result);
   } catch (err) {
-    await emit({
-      type: "error",
-      message: err instanceof Error ? err.message : "Synthesis failed.",
-    });
+    // An empty or interrupted answer is not stored: it would look finished.
+    console.error("[loop] synthesis failed:", err);
+    await emit({ type: "error", message: readerError(err) });
     return;
   }
 
   // 4. provenance
   // The stored answer keeps its citations inline, each checked against what was
   // in memory, so a sentence stays linked to its passage after a reload.
-  const content = normalizeProvenanceMarkers(fullText, contextPassageIds);
+  const checkedText = normalizeProvenanceMarkers(fullText, contextPassageIds);
+  const content = cutShort ? `${checkedText}\n\n*This answer was cut short.*` : checkedText;
   const passageIds = citationsInContext(
     stripProvenanceMarkers(fullText).passageIds,
     contextPassageIds,
@@ -525,10 +550,7 @@ export async function runConversationTurn(input: {
     .values({ workspaceId, role: "assistant", content })
     .returning({ id: schema.messages.id });
   const messageId = inserted[0]?.id;
-  if (!messageId) {
-    await emit({ type: "error", message: "Failed to store the answer." });
-    return;
-  }
+  if (!messageId) throw new Error("Failed to store the answer.");
   await onAssistantMessage?.(messageId);
 
   for (const passageId of contextPassageIds) {

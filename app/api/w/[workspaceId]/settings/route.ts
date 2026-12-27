@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
-import { resolveSettings, type WorkspaceSettings } from "@/lib/workspace/settings";
+import { readBody, rejectBadId, settingsBody } from "@/lib/validation";
+import { resolveSettings } from "@/lib/workspace/settings";
 
 /**
  * PATCH /api/w/:id/settings — update the H3/H5 tunables (token budget,
@@ -13,6 +14,10 @@ export async function PATCH(
   { params }: { params: Promise<{ workspaceId: string }> },
 ) {
   const { workspaceId } = await params;
+  const badId = rejectBadId("workspace", workspaceId);
+  if (badId) return badId;
+  const body = await readBody(request, settingsBody);
+  if (body.error) return body.error;
   const workspace = await db.query.workspaces.findFirst({
     where: eq(schema.workspaces.id, workspaceId),
   });
@@ -20,9 +25,8 @@ export async function PATCH(
     return NextResponse.json({ error: "Unknown workspace" }, { status: 404 });
   }
 
-  const patch = (await request.json().catch(() => ({}))) as Partial<WorkspaceSettings>;
   const current = resolveSettings(workspace.settings);
-  const next = resolveSettings({ ...current, ...patch });
+  const next = resolveSettings({ ...current, ...body.data });
 
   await db
     .update(schema.workspaces)

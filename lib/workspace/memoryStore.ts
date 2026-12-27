@@ -9,6 +9,7 @@ import {
   type RequiredItem,
   type WorkingMemoryItem,
 } from "@/lib/memory";
+import { WorkingMemoryConflictError } from "./conflict";
 import { countPromptTokens } from "./promptBudget";
 import { renderCard, renderPassage, renderWorkSummary } from "./renderItem";
 import { evenlySpacedIndices } from "./sampling";
@@ -425,11 +426,4 @@ export async function persistPlan(input: {
       });
     }
   });
-}
-
-/** The caller must reload/replan rather than committing a stale working set. */
-export class WorkingMemoryConflictError extends Error {
-  constructor() {
-    super("Working memory changed while this turn was being planned. Retry the request.");
-  }
 }

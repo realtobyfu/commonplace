@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
+import { rejectBadId } from "@/lib/validation";
 import { turnEventsAfter } from "@/lib/workspace/turnStore";
 
 /** Replay durable frames after an SSE cursor following a reconnect. */
@@ -8,6 +9,8 @@ export async function GET(
   { params }: { params: Promise<{ workspaceId: string; turnId: string }> },
 ) {
   const { workspaceId, turnId } = await params;
+  const badId = rejectBadId("workspace", workspaceId) ?? rejectBadId("turn", turnId);
+  if (badId) return badId;
   const turn = await db.query.conversationTurns.findFirst({
     where: and(
       eq(schema.conversationTurns.id, turnId),
