@@ -293,3 +293,22 @@ It finds 10 of 31.
   check fails, the conversation opens as usual.
 - **Rejected: opening every conversation in the past.** The present is what the
   next question will use, so it stays the default and is always one click away.
+
+## Working notes 2026-12: README and checks on GitHub (not yet reviewed by Tobias)
+
+- **The README shows the product and the core code first.** The screenshot is a
+  production build with a stored conversation, not a staged one. "Where to look"
+  names seven places in the code. Build-phase names were replaced with plain
+  words.
+- **A workflow runs the same checks as `README.md` lists**, against an empty
+  Postgres with pgvector, without secrets and with read-only permissions. It
+  creates the vector extension from `docker/init.sql`, because the migrations
+  expect it. The test step fails if any test is skipped, since the database tests
+  skip themselves without a local database.
+- **It has not run on GitHub yet.** Its commands were run in order on a clean copy
+  against a new, empty database, and all passed. The actions themselves (checkout,
+  pnpm, Node) were only checked to exist. Pushing the file needs a GitHub
+  credential that may change workflow files. There is no status badge until it
+  has run.
+- **The `eval-ingestion` script was removed from `package.json`.** Its file never
+  existed, and H4 records that eval as waived.

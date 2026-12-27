@@ -17,6 +17,32 @@ one.
 **Live:** <https://commonplace-swart.vercel.app/>. The corpus there was read in
 advance; no ingestion runs behind it.
 
+![The workspace in three columns. Left, a shelf of works by Hegel, Kant, Nietzsche, Plato, Rousseau and Schopenhauer. Middle, the question "Can you tell me what scchopenhauer means by the blind will", marked "Memory: 2 loaded, 2 compressed", and its answer with links to the cited passages. Right, a panel headed "Memory at question 4": two cards loaded for this question, four compressed ones, and a list of what changed and why.](docs/screenshot.png)
+
+*A stored conversation at its fourth question, with memory rebuilt from its
+activity log.*
+
+## Where to look
+
+- [`lib/memory/index.ts`](lib/memory/index.ts): the memory planner, pure
+  functions that load what a question needs and pick what to compress so that it
+  fits the budget.
+- [`lib/workspace/loop.ts`](lib/workspace/loop.ts): one turn, from choosing
+  sources and planning memory to streaming the answer and storing its citations.
+- [`lib/workspace/quotes.ts`](lib/workspace/quotes.ts): finds the quotations in
+  an answer and matches them word for word against passages and summaries, without
+  a model.
+- [`lib/workspace/sampling.ts`](lib/workspace/sampling.ts) and
+  [`lexical.ts`](lib/workspace/lexical.ts): how a long work is sampled evenly, and
+  how keyword matches are ranked when there is no embedding model.
+- [`lib/workspace/memoryReplay.ts`](lib/workspace/memoryReplay.ts): rebuilds memory
+  at each question from the activity log, or shows nothing if the log does not
+  add up.
+- [`domain-packs/types.ts`](domain-packs/types.ts): what a corpus has to supply,
+  such as its sources, chunking rules, prompts and vocabulary.
+- [`worker/workflows/ingest.ts`](worker/workflows/ingest.ts): the Temporal workflow
+  that reads a corpus in batches and resumes after the last finished one.
+
 ## Retrieval-era vs. memory-era UX
 
 Most LLM products treat context as invisible plumbing: every question triggers
@@ -95,9 +121,8 @@ This returns `{ workspace: { id, ... }, ingestJobId }`. If `ingestJobId` is not
 null, progress is at `http://localhost:3000/ingest/<workspace.id>`. The
 workspace itself is at `http://localhost:3000/w/<workspace.id>`.
 
-Swap `"packId":"swift-evolution"` for the second domain pack (P9's
-generalization proof — same UI, Swift Evolution proposals instead of
-philosophy).
+Swap `"packId":"swift-evolution"` for the second domain pack: the same UI, with
+Swift Evolution proposals instead of philosophy.
 
 ## Corpus
 
@@ -150,8 +175,8 @@ stand in for Hegel (recorded in `corpus/manifest.json`).
 
 ### Second pack: Swift Evolution
 
-The generalization proof (P9): 20 Swift Evolution proposals (~94K words,
-Swift 3→6) ingested through the identical pipeline — same chunker (markdown
+A test of whether the design works for another subject: 20 Swift Evolution
+proposals (~94K words, Swift 3→6) ingested through the identical pipeline — same chunker (markdown
 headings instead of Gutenberg-uppercase ones), same card synthesis, same UI
 with "Proposal" vocabulary from the pack config. Proposal texts are Apache License 2.0 with Runtime Library Exception (from
 [swiftlang/swift-evolution](https://github.com/swiftlang/swift-evolution));
@@ -180,6 +205,14 @@ answers. No results are checked in.
 
 ## Development
 
-- `pnpm typecheck && pnpm lint && pnpm test` — the phase-exit bar.
-- `docs/decisions.md` — dated HUMAN GATE verdicts (H1–H7).
-- `docs/ralph/progress.md` — one paragraph per completed build phase.
+- `pnpm typecheck && pnpm lint && pnpm test && pnpm build` runs every check.
+  None of them needs a model key.
+- `pnpm test` skips the database tests unless `DATABASE_URL` is set and points at
+  this machine. They need a migrated Postgres with pgvector, such as the one in
+  `docker-compose.yml`, and they remove the rows they add. `.env` is not read by
+  the tests, so set the variable in the shell.
+- `pnpm build` needs no database. It downloads the page fonts from Google.
+- `.github/workflows/ci.yml` runs the same checks against an empty Postgres.
+- `docs/decisions.md` holds dated design decisions with their reasons. Its
+  sections headed "Working notes" have not been reviewed yet.
+- `docs/ralph/progress.md` has one paragraph per completed build phase.
