@@ -156,3 +156,31 @@ philosophy workspace row already carries). No config or data change needed.
   only the selection was checked, on the real corpus with the opening of each
   passage standing in for its summary. Answers already stored do not change
   until the question is asked again.
+
+## Working notes 2026-12: quotations and citations (not yet reviewed by Tobias)
+
+Counts were taken on 2026-12-27 from the 22 answers stored on the live site: 9
+have at least one citation. Of 35 quoted spans of 30 or more characters, 11 are
+in the corpus once case and punctuation are ignored. The check described below
+leaves out short quotations, repeats, work titles and the reader's own words.
+It finds 10 of 31.
+
+- **Why quotations failed.** Section summaries, which a model wrote, carried the
+  same `[p:ID]` marker as passages, and the system prompt said that everything
+  in memory was quoted. The model then presented summaries as the author's
+  words. The summary block and both packs' prompts now say what may be quoted.
+- **Citations stay in the sentence.** They were removed when an answer finished,
+  which left only a list of sources at the end. The stored answer now keeps
+  `[[p:uuid]]` where the model put it, for passages that were in memory only.
+  Other markers are still removed. Older answers have none and look as before.
+- **Quotations are checked without a model.** Each is searched for word for word
+  in the passages, then in the summaries and cards. The result is one line under
+  the answer. The answer itself is not changed or hidden, so a reader sees both.
+  An answer that cites nothing says "No passages cited."
+- **What it does not show.** A match proves that the words are in the text. It
+  does not prove that the answer interprets them correctly, or attributes them
+  to the right author. "Not found" can also mean a small slip in copying.
+- **Claims corrected.** The home page and the README no longer say that every
+  answer or claim is cited.
+- **Not tested:** whether the new prompt wording reduces misquotation. That needs
+  a model key. `pnpm tsx eval/quotes.ts` gives the number to compare.

@@ -64,6 +64,42 @@ export function stripProvenanceMarkers(text: string): StrippedProvenance {
   return { clean, passageIds };
 }
 
+// A marker the model was still writing when its answer was cut off.
+const UNFINISHED_MARKER_RE = /\[\[(?:p:?)?[0-9a-f-]*\]?$/i;
+
+// One citation site: markers side by side, perhaps joined by commas.
+const MARKER_RUN_RE = /\u0000[^\u0000]*\u0000(?:[ \t]*[,;]?[ \t]*\u0000[^\u0000]*\u0000)*/g;
+
+/**
+ * Keep each citation where the model put it, in one shape: [[p:<uuid>]].
+ * Markers for passages that were not in memory, and markers without a usable
+ * id, are removed. Spacing and punctuation are repaired as in
+ * stripProvenanceMarkers, which turns the result into plain prose.
+ */
+export function normalizeProvenanceMarkers(
+  text: string,
+  allowedIds: Iterable<string>,
+): string {
+  const allowed = new Set([...allowedIds].map((id) => id.toLowerCase()));
+  const hold = (marker: string) => {
+    const id = marker.match(UUID_RE)?.[0].toLowerCase();
+    return `\u0000${id && allowed.has(id) ? id : ""}\u0000`;
+  };
+  return text
+    .replaceAll("\u0000", "")
+    .replace(MARKER_RE, hold)
+    .replace(MALFORMED_MARKER_RE, hold)
+    .replace(UNFINISHED_MARKER_RE, "")
+    .replace(MARKER_RUN_RE, (run) => {
+      const ids = run.split("\u0000").filter((part) => UUID_RE.test(part));
+      return [...new Set(ids)].map((id) => `[[p:${id}]]`).join(" ");
+    })
+    .replace(/[ \t]+([.,;:!?])/g, "$1")
+    .replace(/,\s*(?=[.,;:!?]|$)/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
 /** Keep only citations to passages actually rendered as hydrated evidence. */
 export function citationsInContext(
   citedPassageIds: string[],

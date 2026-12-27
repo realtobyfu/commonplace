@@ -41,6 +41,7 @@ describe("work-summary prompt rendering", () => {
     expect(rendered).toBe(
       [
         "## About The Republic",
+        "Section summaries written by a model, not the author's words. Cite them, but never put them in quotation marks.",
         "[p:passage-1] §1: Opening argument about justice.",
         "[p:passage-2] §2: Later argument about education.",
       ].join("\n"),

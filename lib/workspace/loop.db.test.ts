@@ -66,4 +66,22 @@ describeWithDb("a conversation turn", () => {
     expect(rows.find((row) => row.kind === "left_out")?.domainMessage).toBe(note);
     expect(events).toContainEqual({ type: "status", message: note });
   });
+
+  it("stores only citations of passages that were in the prompt", async () => {
+    const held = fixture.passages[0]!.id;
+    const notHeld = fixture.passages[1]!.id;
+    const requests = stubGroq({
+      router: pickCard,
+      // The first marker arrives split across two frames.
+      synthesis: () =>
+        answerStream(`Measure [[p:${held.slice(0, 8)}`, `${held.slice(8)}]], [[p:12]] is first [[${notHeld}]].`),
+    });
+    await ask(`What does ${fixture.tag} say?`);
+
+    const content = `Measure [[p:${held}]] is first.`;
+    expect((await fixture.messages()).at(-1)!.content).toBe(content);
+    const done = events.find((event) => event.type === "done");
+    expect(done).toMatchObject({ content, provenance: [{ passageId: held }] });
+    expect(requests.at(-1)!.messages.at(-1)!.content).toContain(`[p:${held}]`);
+  });
 });

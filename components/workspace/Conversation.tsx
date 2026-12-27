@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { stripSummaryPreamble } from "@/lib/workspace/summaryText";
+import type { QuoteCheck } from "@/lib/workspace/quotes";
+import { QuoteChecks } from "./QuoteChecks";
 import { RichText } from "./RichText";
 
 /**
@@ -24,6 +26,8 @@ export interface ChatMessage {
   content: string;
   provenance: ProvenanceChipData[];
   streaming: boolean;
+  /** The turn ended without an answer; `content` is a notice, not prose. */
+  failed?: boolean;
 }
 
 export interface StarterPrompt {
@@ -45,6 +49,8 @@ interface ConversationProps {
   promiseLine: string;
   starterPrompts: StarterPrompt[];
   messages: ChatMessage[];
+  /** Quotation checks by message id. Missing until, or unless, they load. */
+  quotes: Record<string, QuoteCheck[]>;
   ingestionDone: boolean;
   statusLine: string | null;
   busy: boolean;
@@ -203,9 +209,8 @@ function CitationChip({
   );
 }
 
-/** End-of-message source row (§13.3) — the authoritative citation display:
- *  the `done` frame strips inline markers server-side, so these chips are
- *  what survives after streaming settles. */
+/** End-of-message source row (§13.3): every passage the answer cites, by name.
+ *  The same citations also stay inline as § chips. */
 function ProvenanceChips({
   chips,
   onChipClick,
@@ -232,6 +237,7 @@ export function Conversation({
   promiseLine,
   starterPrompts,
   messages,
+  quotes,
   ingestionDone,
   statusLine,
   busy,
@@ -345,10 +351,9 @@ export function Conversation({
                       …
                     </p>
                   ) : (
-                    // Inline chips are best-effort: markers only exist in raw
-                    // stream deltas — the `done` frame swaps in server-cleaned
-                    // text, after which ProvenanceChips below is the source
-                    // display.
+                    // While streaming, a marker may name a passage that was not
+                    // in memory. The `done` frame swaps in checked text that
+                    // keeps only the citations the server could confirm.
                     <RichText
                       text={m.content}
                       renderCitation={(passageId) => (
@@ -365,6 +370,14 @@ export function Conversation({
                     chips={m.provenance}
                     onChipClick={onChipClick}
                   />
+                  {!m.streaming && !m.failed && m.content.trim() !== "" && (
+                    <>
+                      {m.provenance.length === 0 && (
+                        <p className="mt-3 text-[12px] text-ink-faint">No passages cited.</p>
+                      )}
+                      <QuoteChecks checks={quotes[m.id] ?? []} onOpenPassage={onChipClick} />
+                    </>
+                  )}
                 </div>
               ),
             )}

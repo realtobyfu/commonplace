@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { QuoteCheck } from "@/lib/workspace/quotes";
 import type { WorkspaceState } from "@/lib/workspace/state";
 import type { WorkspaceSettings } from "@/lib/workspace/settings";
 import { ActivityTimeline } from "./ActivityTimeline";
@@ -56,6 +57,7 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
       streaming: false,
     })),
   );
+  const [quotes, setQuotes] = useState<Record<string, QuoteCheck[]>>({});
   const [workingSet, setWorkingSet] = useState(state.workingSet);
   const [budget, setBudget] = useState(state.budget);
   const [recentOps, setRecentOps] = useState(state.recentOps);
@@ -79,6 +81,20 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
     setBudget(fresh.budget);
     setRecentOps(fresh.recentOps);
   }, [state.workspace.id]);
+
+  // An extra under each answer: if it fails, the page simply does without it.
+  const loadQuotes = useCallback(async () => {
+    const res = await fetch(`/api/w/${state.workspace.id}/quotes`).catch(() => null);
+    const body = res?.ok
+      ? ((await res.json().catch(() => null)) as { quotes: Record<string, QuoteCheck[]> } | null)
+      : null;
+    if (body) setQuotes(body.quotes);
+  }, [state.workspace.id]);
+
+  const hasMessages = state.messages.length > 0;
+  useEffect(() => {
+    if (hasMessages) void loadQuotes();
+  }, [hasMessages, loadQuotes]);
 
   /**
    * §11 step 2: the panel animates while the answer streams. memory_op
@@ -189,9 +205,8 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
               );
             } else if (frame.type === "done") {
               // Replace the raw streamed accumulation with the server's
-              // cleaned text — provenance markers are stripped only once
-              // the full answer is in, so the live stream still contains
-              // them until this frame arrives.
+              // checked text: its citation markers are in one shape and name
+              // only passages that were in memory.
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === draftId
@@ -215,6 +230,7 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
                           m.content ||
                           `Something interrupted the answer: ${String(frame.message ?? "unknown")}`,
                         streaming: false,
+                        failed: true,
                       }
                     : m,
                 ),
@@ -232,6 +248,7 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
                     m.content ||
                     `The answer never arrived — ${err instanceof Error ? err.message : "connection lost"}.`,
                   streaming: false,
+                  failed: true,
                 }
               : m,
           ),
@@ -240,9 +257,10 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
         setStatusLine(null);
         setBusy(false);
         void refreshState();
+        void loadQuotes();
       }
     },
-    [busy, refreshState, scheduleRefresh, state.workspace.id],
+    [busy, loadQuotes, refreshState, scheduleRefresh, state.workspace.id],
   );
 
   /**
@@ -302,6 +320,7 @@ export function WorkspaceShell({ state, workLabel }: WorkspaceShellProps) {
         promiseLine={state.workspace.promiseLine}
         starterPrompts={state.workspace.starterPrompts}
         messages={messages}
+        quotes={quotes}
         ingestionDone={state.ingestion.done}
         statusLine={statusLine}
         busy={busy}

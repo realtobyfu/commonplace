@@ -14,6 +14,9 @@ memory here is the assembled prompt context on today's models — this is a
 design prototype for the long-context world, built honestly on the current
 one.
 
+**Live:** <https://commonplace-swart.vercel.app/>. The corpus there was read in
+advance; no ingestion runs behind it.
+
 ## Retrieval-era vs. memory-era UX
 
 Most LLM products treat context as invisible plumbing: every question triggers
@@ -24,9 +27,10 @@ looking at, so they can't correct it when it looks at the wrong thing.
 Commonplace inverts that. The working set **persists** — across turns and
 across sessions — and it's **visible and steerable**: the panel shows every
 card the model holds, the agent narrates each hydration and eviction in plain
-language, pins are inviolable, and provenance chips link every claim to the
-exact passages that were in memory when the sentence was written. Context
-stops being plumbing and becomes the product surface.
+language, pins are inviolable, and provenance chips link cited claims to
+passages that were in memory when the sentence was written. Quotations are
+checked word for word against the texts. Context stops being plumbing and
+becomes the product surface.
 
 Both eras coexist honestly in this codebase. When a question is covered by a
 concept card, the router hydrates it — that's the memory era. When nothing
@@ -69,8 +73,13 @@ its trace appears in Jaeger at <http://localhost:16686>.
 
 ### Open a workspace
 
-The home page (`/`) is a placeholder — the real app lives at `/w/<id>`, and a
-workspace is created via the API (there's no "new workspace" button yet):
+The home page (`/`) lists both corpora and the workspaces opened on them. On a
+corpus that has not been read yet, **Read this corpus** starts ingestion and
+opens its progress screen. Afterwards **New workspace** opens a fresh one,
+without reading anything again. With `DEMO_READ_ONLY=1`, as on the live demo,
+neither button is shown.
+
+The same can be done through the API:
 
 ```sh
 curl -X POST http://localhost:3000/api/workspaces \
@@ -78,12 +87,9 @@ curl -X POST http://localhost:3000/api/workspaces \
   -d '{"packId":"philosophy"}'
 ```
 
-This returns `{ workspace: { id, ... }, ingestJobId }`. If the pack hasn't
-been ingested yet, `ingestJobId` is non-null — watch it narrate at
-`http://localhost:3000/ingest/<workspace.id>`. Once ingestion finishes (or
-immediately, if it was already done — a fresh workspace on an ingested pack
-inherits its starter prompts and skips re-ingestion), open
-`http://localhost:3000/w/<workspace.id>`.
+This returns `{ workspace: { id, ... }, ingestJobId }`. If `ingestJobId` is not
+null, progress is at `http://localhost:3000/ingest/<workspace.id>`. The
+workspace itself is at `http://localhost:3000/w/<workspace.id>`.
 
 Swap `"packId":"swift-evolution"` for the second domain pack (P9's
 generalization proof — same UI, Swift Evolution proposals instead of
@@ -148,6 +154,25 @@ with "Proposal" vocabulary from the pack config. Proposal texts are Apache Licen
 per-proposal authorship and license notes live in
 `corpus/swift-evolution/manifest.json`. Zero code changes outside
 `domain-packs/` and `corpus/`.
+
+## Evals
+
+Scripts in `eval/`, run with `pnpm tsx eval/<name>.ts` against an ingested
+database.
+
+| Script | Measures | Needs |
+|---|---|---|
+| `retrieval` | Whether keyword and embedding search find passages by the expected author, and the reviewed passages themselves | Ollama for the embedding half |
+| `routing` | Whether the embedding shortlist holds the cards and works linked to the reviewed passages; `--router` also scores the model's picks | Ollama; a Groq key with `--router` |
+| `sweep-routing` | The same, across several shortlist sizes | Ollama; a Groq key with `--router` |
+| `faithfulness` | How many claims in stored answers are supported by the passages that were in the prompt | A Groq key |
+| `quotes` | How many quotations in stored answers are in the texts word for word | Nothing else |
+| `validate-golden` | Whether the golden set's passage ids still exist | Nothing else |
+
+The golden set (`eval/golden.ts`) is small: 15 questions. Its passage ids belong
+to one ingested database, so scores on reviewed passages need new ids after a
+fresh ingestion. The faithfulness judge is the same model that writes the
+answers. No results are checked in.
 
 ## Development
 

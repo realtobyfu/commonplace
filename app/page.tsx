@@ -173,7 +173,7 @@ export default async function Home() {
         </p>
         <p className="mt-3 font-mono text-[10.5px] tracking-[0.02em] text-ink-faint">
           Set in Newsreader, Inter &amp; JetBrains Mono · public-domain and
-          openly licensed sources · every answer cites its passages
+          openly licensed sources · answers link to the passages they cite
         </p>
       </footer>
     </main>

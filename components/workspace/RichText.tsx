@@ -42,54 +42,47 @@ type InlineNode =
   | { kind: "code"; value: string }
   | { kind: "cite"; passageId: string };
 
+// Stand-ins for lifted citations: private-use characters no prose contains.
+const HELD_CITE_RE = /\uE000(\d+)\uE001/g;
+
 /** Split inline markdown into nodes. Handles `code` first (its contents are
- *  verbatim), then **bold**, then *italic* / _italic_. */
+ *  verbatim), then **bold**, then *italic* / _italic_. Citations are held
+ *  back until the emphasis is parsed, so one inside **bold** keeps its bold. */
 function parseInline(text: string): InlineNode[] {
   const nodes: InlineNode[] = [];
-  // Tokenize code spans and citations first — neither nests.
-  const parts = text.split(/(`[^`]+`)/g);
-  for (const part of parts) {
+  for (const part of text.split(/(`[^`]+`)/g)) {
     if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
       nodes.push({ kind: "code", value: part.slice(1, -1) });
       continue;
     }
-    let rest = part;
-    CITE_TOKEN_RE.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    let cursor = 0;
-    const segs: InlineNode[] = [];
-    while ((m = CITE_TOKEN_RE.exec(rest)) !== null) {
-      if (m.index > cursor) segs.push(...parseEmphasis(rest.slice(cursor, m.index)));
-      const uuid = m[0].match(UUID_RE);
-      if (uuid) segs.push({ kind: "cite", passageId: uuid[0].toLowerCase() });
-      cursor = m.index + m[0].length;
-    }
-    if (cursor < rest.length) {
-      rest = rest.slice(cursor);
-      // Hide a half-streamed trailing token.
-      const partial = rest.match(PARTIAL_CITE_RE);
-      if (partial) rest = rest.slice(0, partial.index);
-      segs.push(...parseEmphasis(rest));
-    }
-    nodes.push(...segs);
+    const cites: string[] = [];
+    const held = part
+      .replace(CITE_TOKEN_RE, (token) => {
+        const uuid = token.match(UUID_RE);
+        if (!uuid) return "";
+        cites.push(uuid[0].toLowerCase());
+        return `\uE000${cites.length - 1}\uE001`;
+      })
+      .replace(PARTIAL_CITE_RE, ""); // hide a half-streamed trailing token
+    nodes.push(...parseEmphasis(held, cites));
   }
   return nodes;
 }
 
-function parseEmphasis(text: string): InlineNode[] {
+function parseEmphasis(text: string, cites: string[]): InlineNode[] {
   const nodes: InlineNode[] = [];
   const parts = text.split(/(\*\*[^*]+\*\*)/g);
   for (const part of parts) {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
-      nodes.push({ kind: "bold", children: parseItalic(part.slice(2, -2)) });
+      nodes.push({ kind: "bold", children: parseItalic(part.slice(2, -2), cites) });
     } else {
-      nodes.push(...parseItalic(part));
+      nodes.push(...parseItalic(part, cites));
     }
   }
   return nodes;
 }
 
-function parseItalic(text: string): InlineNode[] {
+function parseItalic(text: string, cites: string[]): InlineNode[] {
   const nodes: InlineNode[] = [];
   const parts = text.split(/(\*[^*\s][^*]*\*|\b_[^_]+_\b)/g);
   for (const part of parts) {
@@ -98,12 +91,22 @@ function parseItalic(text: string): InlineNode[] {
       ((part.startsWith("*") && part.endsWith("*")) ||
         (part.startsWith("_") && part.endsWith("_")))
     ) {
-      nodes.push({ kind: "italic", children: [{ kind: "text", value: part.slice(1, -1) }] });
-    } else if (part) {
-      nodes.push({ kind: "text", value: part });
+      nodes.push({ kind: "italic", children: placeCites(part.slice(1, -1), cites) });
+    } else {
+      nodes.push(...placeCites(part, cites));
     }
   }
   return nodes;
+}
+
+/** Plain text with its held citations put back. */
+function placeCites(text: string, cites: string[]): InlineNode[] {
+  // split() with one group alternates text and captured index.
+  return text.split(HELD_CITE_RE).flatMap((part, i): InlineNode[] => {
+    if (i % 2 === 0) return part ? [{ kind: "text", value: part }] : [];
+    const passageId = cites[Number(part)];
+    return passageId ? [{ kind: "cite", passageId }] : [];
+  });
 }
 
 function InlineNodes({

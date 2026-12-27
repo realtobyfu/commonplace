@@ -34,6 +34,12 @@ export function renderCard(input: {
   ].join("\n\n");
 }
 
+// Summaries carry the same [p:ID] marker as passages, so without this line the
+// model quotes them as if the author had written them.
+const SUMMARY_NOTE =
+  "Section summaries written by a model, not the author's words. " +
+  "Cite them, but never put them in quotation marks.";
+
 /** The exact compact representation used for a compressed work in a prompt. */
 export function renderCompressedWorkSummary(input: {
   title: string;
@@ -56,5 +62,5 @@ export function renderWorkSummary(input: {
     return renderCompressedWorkSummary(input);
   }
   const lines = input.summaries.map((s) => `[p:${s.passageId}] §${s.ordinal}: ${s.text}`);
-  return [`## About ${input.title}`, ...lines].join("\n");
+  return [`## About ${input.title}`, SUMMARY_NOTE, ...lines].join("\n");
 }

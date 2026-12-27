@@ -19,7 +19,12 @@ import {
   resolveSearchText,
 } from "./history";
 import { keywordPassages, lexicalShortlist } from "./lexicalSearch";
-import { citationsInContext, parseRouterPicks, stripProvenanceMarkers } from "./provenance";
+import {
+  citationsInContext,
+  normalizeProvenanceMarkers,
+  parseRouterPicks,
+  stripProvenanceMarkers,
+} from "./provenance";
 import { interruptsEnabled, resolveSettings } from "./settings";
 import {
   leftOutMessage,
@@ -508,11 +513,16 @@ export async function runConversationTurn(input: {
   }
 
   // 4. provenance
-  const { clean, passageIds: citedPassageIds } = stripProvenanceMarkers(fullText);
-  const passageIds = citationsInContext(citedPassageIds, contextPassageIds);
+  // The stored answer keeps its citations inline, each checked against what was
+  // in memory, so a sentence stays linked to its passage after a reload.
+  const content = normalizeProvenanceMarkers(fullText, contextPassageIds);
+  const passageIds = citationsInContext(
+    stripProvenanceMarkers(fullText).passageIds,
+    contextPassageIds,
+  );
   const inserted = await db
     .insert(schema.messages)
-    .values({ workspaceId, role: "assistant", content: clean })
+    .values({ workspaceId, role: "assistant", content })
     .returning({ id: schema.messages.id });
   const messageId = inserted[0]?.id;
   if (!messageId) {
@@ -555,5 +565,5 @@ export async function runConversationTurn(input: {
     `Answered with ${provenance.length} citation${provenance.length === 1 ? "" : "s"}.`,
   );
 
-  await emit({ type: "done", messageId, content: clean, provenance });
+  await emit({ type: "done", messageId, content, provenance });
 }
