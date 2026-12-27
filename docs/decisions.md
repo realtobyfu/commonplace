@@ -160,7 +160,7 @@ philosophy workspace row already carries). No config or data change needed.
 ## Working notes 2026-12: quotations and citations (not yet reviewed by Tobias)
 
 Counts were taken on 2026-12-27 from the 22 answers stored on the live site: 9
-have at least one citation. Of 35 quoted spans of 30 or more characters, 11 are
+have at least one stored source, and one more cites only inside its text. Of 35 quoted spans of 30 or more characters, 11 are
 in the corpus once case and punctuation are ignored. The check described below
 leaves out short quotations, repeats, work titles and the reader's own words.
 It finds 10 of 31.
