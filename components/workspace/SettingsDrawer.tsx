@@ -94,10 +94,10 @@ export function SettingsDrawer({
           label="Staleness weighting"
           hint={
             stalenessWeight === 0
-              ? "Evicting by importance only — age ignored."
+              ? "Importance decides: concept cards are kept longest. Age only breaks ties."
               : stalenessWeight >= 2
-                ? "Recency dominates — the stalest cards compress first."
-                : "Balanced between recency and importance."
+                ? "Age dominates: whatever was untouched longest compresses first."
+                : "Weighs age against importance. A concept card counts for more than a work or a passage."
           }
           value={stalenessWeight.toFixed(1)}
         >
@@ -114,13 +114,13 @@ export function SettingsDrawer({
 
         <Field
           label="Relevance weighting"
-          hint={
+          hint={`${
             relevanceWeight === 0
-              ? "Relevance ignored — eviction runs on recency and importance alone."
+              ? "Relevance is ignored: age and importance decide what to compress."
               : relevanceWeight >= 2
                 ? "On-topic cards are strongly spared, even when stale."
-                : "A card that's on-topic for the question resists eviction."
-          }
+                : "A card that is on topic for the question is less likely to be compressed."
+          } Needs an embedding model. Without one, this has no effect.`}
           value={relevanceWeight.toFixed(1)}
         >
           <input

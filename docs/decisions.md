@@ -312,3 +312,28 @@ It finds 10 of 31.
   has run.
 - **The `eval-ingestion` script was removed from `package.json`.** Its file never
   existed, and H4 records that eval as waived.
+
+## Working notes 2026-12: what gets compressed first (not yet reviewed by Tobias)
+
+- **Importance had no effect.** H3 describes a trade-off between age and
+  importance, but every stored item was loaded with an importance of 1. Without
+  an embedding model there is no relevance either, so only age was left. With a
+  staleness weighting of 0, the order of random ids decided.
+- **Importance now comes from the kind of item.** A concept card counts 2, a work
+  or a passage 1. These are the values that `loop.ts` already gave to newly loaded
+  items, where they were lost as soon as the item was stored. One function,
+  `importanceOf`, now holds them. At the default weighting, a card therefore
+  outlasts a work that has gone unused for the same time. One more turn without
+  use makes them equal, and then the card, which is the older one, goes first.
+- **Ties go by age.** On equal scores the item untouched for longer is compressed
+  first, and the id only decides after that.
+- **The reason names what was loaded.** It could say that room was needed for an
+  item that was already in memory. It now names the first item that this step
+  loaded. If nothing was loaded, it ends "to fit the budget."
+- **Nothing stored is changed.** Reasons already in the activity log keep their
+  wording, and some of those name the wrong item.
+- **H3 is not changed.** This makes it work as it was decided. The settings drawer
+  now describes the weightings in the same terms, and says that relevance needs
+  an embedding model.
+- **Rejected: storing an importance for each item.** It would allow finer values
+  but needs a database migration, and nothing sets such values yet.

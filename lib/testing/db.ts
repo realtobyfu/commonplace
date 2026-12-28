@@ -18,8 +18,9 @@ function hasLocalDatabase(): boolean {
 
 export const describeWithDb = describe.skipIf(!hasLocalDatabase());
 
-/** A workspace with two short works and one card, under names no corpus uses. */
-export async function createFixture(settings: Record<string, unknown> = {}) {
+/** A workspace with two short works and one card, under names no corpus uses.
+ *  A test that depends on the order of ids can choose the card's. */
+export async function createFixture(settings: Record<string, unknown> = {}, cardId?: string) {
   const tag = `fixture${randomUUID().replaceAll("-", "").slice(0, 12)}`;
   const works = await db
     .insert(schema.works)
@@ -56,7 +57,13 @@ export async function createFixture(settings: Record<string, unknown> = {}) {
   );
   const [card] = await db
     .insert(schema.conceptCards)
-    .values({ packId: "philosophy", title: `Card ${tag}`, body: "A note.", authorScope: [tag] })
+    .values({
+      id: cardId,
+      packId: "philosophy",
+      title: `Card ${tag}`,
+      body: "A note.",
+      authorScope: [tag],
+    })
     .returning();
   await db
     .insert(schema.cardPassages)

@@ -14,7 +14,7 @@ export interface WorkingMemoryItem {
   state: ItemState;
   pinned: boolean;
   lastTouchedAtTurn: number;
-  weight: number; // importance; lower evicts first on a staleness tie
+  weight: number; // importance, normally importanceOf(itemType); subtracted from staleness
   /**
    * Semantic relevance to the *current turn's* question, 0..1 (cosine of the
    * query against the item's embedding). Recomputed every turn, so it reflects
@@ -48,7 +48,7 @@ export interface RequiredItem {
   title: string;
   hydratedTokenCost: number;
   compressedTokenCost: number;
-  weight?: number;
+  weight?: number; // absent = importanceOf(itemType)
 }
 
 export type MemoryOpKind = "hydrate" | "evict" | "pin" | "unpin";

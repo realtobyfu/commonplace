@@ -11,8 +11,8 @@ export interface WorkspaceSettings {
   /**
    * H3 staleness weighting. How much recency dominates eviction ordering:
    * higher = the stalest items compress first regardless of importance;
-   * 0 = evict purely by lowest importance (weight), age ignored. 1 is the
-   * balanced default.
+   * 0 = importance decides, and age only breaks ties. Importance comes from
+   * the item's type (importanceOf in lib/memory). 1 is the balanced default.
    */
   stalenessWeight: number;
   /**

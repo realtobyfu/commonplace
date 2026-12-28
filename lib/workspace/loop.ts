@@ -338,7 +338,6 @@ export async function runConversationTurn(input: {
     const item = await buildRequiredItem(
       pick.type === "card" ? "card" : "work_summary",
       pick.id,
-      pick.type === "card" ? 2 : 1,
     );
     if (item) required.push(item);
   }
@@ -357,7 +356,7 @@ export async function runConversationTurn(input: {
     );
     trace.getActiveSpan()?.setAttribute("retrieval.selected_passages", passageIds.length);
     for (const id of passageIds) {
-      const item = await buildRequiredItem("passage", id, 1);
+      const item = await buildRequiredItem("passage", id);
       if (item) required.push(item);
     }
     retrieved = required.length > 0;

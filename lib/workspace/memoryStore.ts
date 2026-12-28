@@ -3,6 +3,7 @@ import { db, schema } from "@/lib/db";
 import { chooseDiverseCardMatches } from "@/lib/conceptCards";
 import {
   currentTokenCost,
+  importanceOf,
   itemKey,
   type ItemType,
   type MemoryOp,
@@ -255,11 +256,10 @@ export async function itemContent(
 export async function buildRequiredItem(
   itemType: ItemType,
   itemId: string,
-  weight = 1,
 ): Promise<RequiredItem | null> {
   const content = await itemContent(itemType, itemId);
   if (!content) return null;
-  return { itemType, itemId, weight, ...content };
+  return { itemType, itemId, weight: importanceOf(itemType), ...content };
 }
 
 export async function loadWorkingSet(
@@ -278,7 +278,7 @@ export async function loadWorkingSet(
       state: row.state,
       pinned: row.pinned,
       lastTouchedAtTurn: row.lastTouchedTurn,
-      weight: 1,
+      weight: importanceOf(row.itemType),
       ...content,
     });
   }
