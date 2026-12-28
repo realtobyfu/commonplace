@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getPack } from "@/domain-packs";
+import { replayStart } from "@/lib/workspace/memoryReplay";
 import { loadFirstQuestion, loadWorkspaceState } from "@/lib/workspace/state";
 import { pageTitle } from "@/lib/workspace/title";
 import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
@@ -27,7 +28,7 @@ export default async function WorkspacePage({ params, searchParams }: WorkspaceP
     <WorkspaceShell
       state={state}
       workLabel={pack.vocabulary.workLabel}
-      startInReplay={replay === "1"}
+      startStep={replayStart(replay, state.memorySteps?.length ?? 0)}
     />
   );
 }

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { loadHome, type HomePack } from "@/lib/workspace/home";
+import { loadHome, loadReplayCandidates, type HomePack } from "@/lib/workspace/home";
 import { pickReplay } from "@/lib/workspace/memoryReplay";
 import { NewWorkspaceButton } from "@/components/home/NewWorkspaceButton";
 import { formatDate } from "@/lib/workspace/time";
@@ -131,10 +131,10 @@ function PackSection({
 }
 
 export default async function Home() {
-  const packs = await loadHome();
+  const [packs, candidates] = await Promise.all([loadHome(), loadReplayCandidates()]);
   const readOnly = isReadOnlyDemo();
   const now = new Date().toISOString();
-  const replay = pickReplay(packs.flatMap((pack) => pack.workspaces));
+  const replay = pickReplay(candidates);
 
   return (
     <main className="mx-auto flex min-h-screen max-w-3xl flex-col px-5 pt-16 pb-12 sm:px-8 sm:pt-24">
@@ -164,10 +164,15 @@ export default async function Home() {
         </p>
         {replay && (
           <Link
-            href={`/w/${replay.id}?replay=1`}
-            className="mt-5 text-[14px] font-medium text-ink underline decoration-structure-strong underline-offset-4 hover:decoration-ink"
+            href={`/w/${replay.workspaceId}?replay=${replay.questionNumber}`}
+            className="group mt-5 max-w-[46ch]"
           >
-            Watch memory change over {replay.questionCount} questions
+            <span className="text-[14px] font-medium text-ink underline decoration-structure-strong underline-offset-4 group-hover:decoration-ink">
+              Watch memory change for one question
+            </span>
+            <span className="mt-2 line-clamp-2 font-corpus text-[15px] leading-snug text-ink-muted italic">
+              {replay.question}
+            </span>
           </Link>
         )}
       </header>
@@ -189,6 +194,14 @@ export default async function Home() {
         <p className="mt-3 font-mono text-[10.5px] tracking-[0.02em] text-ink-faint">
           Set in Newsreader, Inter &amp; JetBrains Mono · public-domain and
           openly licensed sources · answers link to the passages they cite
+        </p>
+        <p className="mt-2 font-mono text-[10.5px] tracking-[0.02em] text-ink-faint">
+          <a
+            href="https://github.com/realtobyfu/commonplace"
+            className="underline underline-offset-4 hover:text-ink"
+          >
+            Source on GitHub
+          </a>
         </p>
       </footer>
     </main>

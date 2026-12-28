@@ -9,7 +9,12 @@ import type { WorkspaceSettings } from "@/lib/workspace/settings";
 import { followTurn, type TurnFrame } from "@/lib/workspace/turnStream";
 import { HomeMark } from "@/components/BrandMark";
 import { ActivityTimeline } from "./ActivityTimeline";
-import { Conversation, type ChatMessage, type PendingInterrupt } from "./Conversation";
+import {
+  Conversation,
+  type ChatMessage,
+  type PendingInterrupt,
+  type ScrollTarget,
+} from "./Conversation";
 import { ConceptLibrary } from "./ConceptLibrary";
 import { MemoryPanel, memoryPercent } from "./MemoryPanel";
 import { PassageOverlay, type PassageDetail } from "./PassageOverlay";
@@ -28,15 +33,15 @@ import type { ShelfWork } from "@/lib/workspace/state";
 interface WorkspaceShellProps {
   state: WorkspaceState;
   workLabel: string;
-  /** Open on memory at the first question instead of the present. */
-  startInReplay: boolean;
+  /** Open on memory at this question (an index) instead of the present. */
+  startStep: number | null;
 }
 
 type Surface = "conversation" | "memory" | "shelf";
 
 const MEMORY_OP_FAILED = "That change did not save. Try again.";
 
-export function WorkspaceShell({ state, workLabel, startInReplay }: WorkspaceShellProps) {
+export function WorkspaceShell({ state, workLabel, startStep }: WorkspaceShellProps) {
   const [messages, setMessages] = useState<ChatMessage[]>(
     state.messages.map((m) => ({
       id: m.id,
@@ -53,11 +58,13 @@ export function WorkspaceShell({ state, workLabel, startInReplay }: WorkspaceShe
   const [now, setNow] = useState(state.now);
   const [memorySteps, setMemorySteps] = useState(state.memorySteps);
   // The question whose memory the panel shows; null is the present.
-  const [replayStep, setReplayStep] = useState<number | null>(
-    startInReplay && state.memorySteps ? 0 : null,
-  );
+  const [replayStep, setReplayStep] = useState(startStep);
   // A new object each time, so that asking for the same question scrolls again.
-  const [scrollTarget, setScrollTarget] = useState<{ messageId: string } | null>(null);
+  // A conversation opens at its first question anyway.
+  const [scrollTarget, setScrollTarget] = useState<ScrollTarget | null>(() => {
+    const start = startStep ? state.memorySteps?.[startStep] : undefined;
+    return start ? { messageId: start.questionId, instant: true } : null;
+  });
   // Below 1024px one surface shows at a time. All three stay mounted, so
   // nothing is lost by switching. From 1024px this has no effect.
   const [surface, setSurface] = useState<Surface>(

@@ -1,8 +1,7 @@
 # Demo script — two minutes
 
 The §18 acceptance criteria, arranged as a walkthrough. Numbers in brackets
-are rough elapsed seconds. Before recording: pick the H7 promise line, start
-all four processes, and use a **fresh workspace** on the already-ingested
+are rough elapsed seconds. Before recording: start all four processes, and use a **fresh workspace** on the already-ingested
 philosophy pack (`POST /api/workspaces` — it inherits starter prompts and
 skips re-ingestion, so the empty state is pristine).
 
@@ -30,8 +29,8 @@ or Kant × Schopenhauer).
 - The answer arrives with provenance chips. Click one: the exact passage
   opens in a reading overlay and its parent card flashes in the panel.
 
-*Line to say:* "Every claim links to the passages that were actually in
-memory when the sentence was written — not a search result after the fact."
+*Line to say:* "Each citation links to a passage that was in memory when the
+answer was written, not to a search result added afterwards."
 
 ## Beat 3 — pressure the budget: compression is visible [1:10–1:35]
 
@@ -60,7 +59,8 @@ still holding what you built together."
 Open the activity timeline (clock icon), then the settings drawer:
 
 - The turn reads as a story: router decision → memory ops → "Answered with
-  N citations," each row deep-linking to its OTel trace.
+  N citations." With `NEXT_PUBLIC_TRACE_BASE_URL` set, each row links to its
+  OTel trace; without it, rows have no link.
 - The spend section: the entire build — full 1.75M-word corpus ingested,
   every live test — cost about a quarter.
 

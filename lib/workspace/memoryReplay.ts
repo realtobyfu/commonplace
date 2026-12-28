@@ -197,19 +197,49 @@ export function matchSteps(
   return matches;
 }
 
+/** A question that the home page could send a visitor to. */
+export interface ReplayCandidate {
+  workspaceId: string;
+  /** Milliseconds, when the conversation was started. */
+  workspaceCreatedAt: number;
+  /** 1-based among the conversation's questions, as in buildMemorySteps. */
+  questionNumber: number;
+  question: string;
+  questionCount: number;
+  /** Stored citations on the answer that directly follows. */
+  citations: number;
+  /** Items the model compressed between the question and its answer. */
+  compressions: number;
+}
+
 /**
- * The conversation where the most happens in memory: the model let something
- * go, over at least two questions. The newest wins a tie.
+ * The question that shows the most: its answer cites passages, and the model
+ * let something go to make room for it. Stored citations stand in for how good
+ * the answer is.
  */
-export function pickReplay<
-  T extends { agentEvictions: number; questionCount: number; createdAt: string },
->(workspaces: T[]): T | null {
+export function pickReplay(candidates: ReplayCandidate[]): ReplayCandidate | null {
   return (
-    workspaces
-      .filter((w) => w.questionCount >= 2 && w.agentEvictions > 0)
+    candidates
+      .filter((c) => c.questionCount >= 2 && c.compressions > 0 && c.citations > 0)
       .sort(
         (a, b) =>
-          b.agentEvictions - a.agentEvictions || Date.parse(b.createdAt) - Date.parse(a.createdAt),
+          b.citations - a.citations ||
+          b.compressions - a.compressions ||
+          b.workspaceCreatedAt - a.workspaceCreatedAt ||
+          b.questionNumber - a.questionNumber,
       )[0] ?? null
   );
+}
+
+/**
+ * The step that `?replay=N` asks for, as an index. N counts from 1, and a number
+ * past the last question means the last one. Null is the present.
+ */
+export function replayStart(
+  param: string | string[] | undefined,
+  stepCount: number,
+): number | null {
+  if (typeof param !== "string" || !/^\d+$/.test(param)) return null;
+  const number = Number(param);
+  return number >= 1 && stepCount >= 1 ? Math.min(number, stepCount) - 1 : null;
 }

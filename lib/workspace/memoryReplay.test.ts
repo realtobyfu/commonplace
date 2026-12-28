@@ -4,7 +4,9 @@ import {
   describeStep,
   matchSteps,
   pickReplay,
+  replayStart,
   type MemoryStep,
+  type ReplayCandidate,
 } from "./memoryReplay";
 
 type Op = Parameters<typeof buildMemorySteps>[1][number];
@@ -253,24 +255,57 @@ describe("matchSteps", () => {
 });
 
 describe("pickReplay", () => {
-  const workspace = (id: string, agentEvictions: number, questionCount: number, day: number) => ({
-    id,
-    agentEvictions,
-    questionCount,
-    createdAt: at(day * 86_400).toISOString(),
+  const candidate = (overrides: Partial<ReplayCandidate> = {}): ReplayCandidate => ({
+    workspaceId: "a",
+    workspaceCreatedAt: 1,
+    questionNumber: 1,
+    question: "Why?",
+    questionCount: 4,
+    citations: 1,
+    compressions: 1,
+    ...overrides,
   });
 
-  it("takes the most evictions over at least two questions, then the newest", () => {
-    const all = [
-      workspace("one question", 9, 1, 5),
-      workspace("older", 4, 2, 1),
-      workspace("newer", 4, 3, 2),
-      workspace("few", 1, 8, 3),
-    ];
-    expect(pickReplay(all)?.id).toBe("newer");
+  it.each<[string, Partial<ReplayCandidate>, Partial<ReplayCandidate>]>([
+    ["citations over compressions", { citations: 3 }, { citations: 2, compressions: 9 }],
+    ["then compressions", { compressions: 2 }, { workspaceCreatedAt: 5 }],
+    ["then the newest conversation", { workspaceCreatedAt: 2 }, { questionNumber: 3 }],
+    ["then the later question", { questionNumber: 2 }, {}],
+  ])("prefers %s", (_name, better, worse) => {
+    const [best, other] = [candidate(better), candidate(worse)];
+    expect(pickReplay([best, other])).toBe(best);
+    expect(pickReplay([other, best])).toBe(best);
   });
 
-  it("takes nothing when nothing was let go", () => {
-    expect(pickReplay([workspace("still", 0, 4, 1)])).toBeNull();
+  it("takes only a cited answer with a compression, in a conversation", () => {
+    expect(pickReplay([])).toBeNull();
+    expect(
+      pickReplay([
+        candidate({ citations: 0, compressions: 9 }),
+        candidate({ citations: 9, compressions: 0 }),
+        candidate({ citations: 9, compressions: 9, questionCount: 1 }),
+      ]),
+    ).toBeNull();
+  });
+});
+
+describe("replayStart", () => {
+  it.each([
+    ["1", 0],
+    ["3", 2],
+    ["99", 3],
+    ["0", null],
+    ["-1", null],
+    ["2.5", null],
+    ["abc", null],
+    ["", null],
+    [["1", "2"], null],
+    [undefined, null],
+  ])("reads %j as step %j of four", (param, step) => {
+    expect(replayStart(param, 4)).toBe(step);
+  });
+
+  it("opens the present when there are no steps", () => {
+    expect(replayStart("1", 0)).toBeNull();
   });
 });

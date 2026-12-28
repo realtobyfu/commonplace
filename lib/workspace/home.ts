@@ -1,6 +1,7 @@
 import { count, desc, eq, sql } from "drizzle-orm";
 import { packs } from "@/domain-packs";
 import { db, schema } from "@/lib/db";
+import type { ReplayCandidate } from "./memoryReplay";
 
 /**
  * The front door's data (app/page.tsx): every registered pack with its
@@ -14,8 +15,6 @@ export interface HomeWorkspace {
   createdAt: string; // ISO
   messageCount: number;
   questionCount: number;
-  /** How often the model, not the reader, compressed something. */
-  agentEvictions: number;
   /** Items in memory whole, and items reduced to a stub. */
   hydratedCount: number;
   compressedCount: number;
@@ -77,7 +76,6 @@ export async function loadHome(): Promise<HomePack[]> {
         // table instead of correlating with the outer row.
         messageCount: sql<number>`(select count(*)::int from ${schema.messages} m where m.workspace_id = workspaces.id)`,
         questionCount: sql<number>`(select count(*)::int from ${schema.messages} m where m.workspace_id = workspaces.id and m.role = 'user')`,
-        agentEvictions: sql<number>`(select count(*)::int from ${schema.memoryOps} o where o.workspace_id = workspaces.id and o.op = 'evict' and o.actor = 'agent')`,
         hydratedCount: sql<number>`(select count(*)::int from ${schema.workingMemoryItems} w where w.workspace_id = workspaces.id and w.state = 'hydrated')`,
         compressedCount: sql<number>`(select count(*)::int from ${schema.workingMemoryItems} w where w.workspace_id = workspaces.id and w.state = 'compressed')`,
         firstQuestion: sql<string | null>`(select m.content from ${schema.messages} m where m.workspace_id = workspaces.id and m.role = 'user' order by m.created_at asc limit 1)`,
@@ -117,7 +115,6 @@ export async function loadHome(): Promise<HomePack[]> {
         createdAt: w.createdAt.toISOString(),
         messageCount: w.messageCount,
         questionCount: w.questionCount,
-        agentEvictions: w.agentEvictions,
         hydratedCount: w.hydratedCount,
         compressedCount: w.compressedCount,
         firstQuestion: w.firstQuestion,
@@ -125,4 +122,40 @@ export async function loadHome(): Promise<HomePack[]> {
       })),
     };
   });
+}
+
+/**
+ * Every answered question, with what pickReplay needs to choose one. Only the
+ * time between a question and its answer counts: older log rows for a reader's
+ * own changes are stored with actor 'agent', and those came after an answer.
+ */
+export async function loadReplayCandidates(): Promise<ReplayCandidate[]> {
+  // Every column is qualified by hand, as in loadHome's subqueries.
+  const rows = await db.execute<ReplayCandidate & Record<string, unknown>>(sql`
+    with ordered as (
+      select
+        m.workspace_id, m.role, m.content, m.created_at,
+        (row_number() over (partition by m.workspace_id, m.role order by m.created_at))::int as number,
+        (count(*) over (partition by m.workspace_id, m.role))::int as total,
+        lead(m.id) over (partition by m.workspace_id order by m.created_at) as next_id,
+        lead(m.role) over (partition by m.workspace_id order by m.created_at) as next_role,
+        lead(m.created_at) over (partition by m.workspace_id order by m.created_at) as next_at
+      from ${schema.messages} m
+    )
+    select
+      q.workspace_id as "workspaceId",
+      (extract(epoch from w.created_at) * 1000)::float8 as "workspaceCreatedAt",
+      q.number as "questionNumber",
+      q.content as "question",
+      q.total as "questionCount",
+      (select count(*)::int from ${schema.messageProvenance} p
+        where p.message_id = q.next_id) as "citations",
+      (select count(*)::int from ${schema.memoryOps} o
+        where o.workspace_id = q.workspace_id and o.op = 'evict' and o.actor = 'agent'
+          and o.created_at between q.created_at and q.next_at) as "compressions"
+    from ordered q
+    join ${schema.workspaces} w on w.id = q.workspace_id
+    where q.role = 'user' and q.next_role = 'assistant'
+  `);
+  return [...rows];
 }

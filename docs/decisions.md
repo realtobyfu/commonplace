@@ -337,3 +337,29 @@ It finds 10 of 31.
   an embedding model.
 - **Rejected: storing an importance for each item.** It would allow finer values
   but needs a database migration, and nothing sets such values yet.
+
+## Working notes 2026-12: the way in (not yet reviewed by Tobias)
+
+- **The home page opens one question.** It used to open question 1 of the
+  conversation with the most compressions. On the live site that answer cites
+  nothing and says that it cannot quote Plato. The link now opens at one question
+  and shows it. `?replay=N` opens any conversation at question N. This replaces
+  the rule for the home page link in the memory replay note.
+- **How the question is chosen.** It needs at least one stored citation, at least
+  one item that the model compressed for it, and a conversation with two or more
+  questions. Most citations win, then most compressions, then the newest
+  conversation, then the later question. If none qualifies, there is no link.
+- **Only changes made during the turn count.** When a reader hydrated an item,
+  older versions logged the items it pushed out as the model's own work. Those
+  rows lie after an answer, so counting between a question and its answer leaves
+  them out.
+- **Citations stand in for the quality of the answer.** They are what is stored,
+  and they need no model. They prove that the cited passages were in memory. They
+  do not prove that the answer is right or that the passages support it.
+- **Shared links have a preview.** Its title and description are the page's own.
+  The picture, `app/opengraph-image.png`, is a real screenshot of the memory panel
+  at that question, beside a title. It is a fixed file. It must be made again if
+  the panel changes, and it does not follow the choice above.
+- **The footer links to the source code.** Nothing in the app did before.
+- **Two documents were corrected.** The demo script no longer says that every
+  claim is linked, and the portfolio briefing no longer calls H2 and H7 open.

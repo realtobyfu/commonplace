@@ -51,6 +51,13 @@ export interface PendingInterrupt {
   incomingTokens: number;
 }
 
+/** A question to bring to the top. */
+export interface ScrollTarget {
+  messageId: string;
+  /** The page opens there, so there is nothing to scroll from. */
+  instant?: boolean;
+}
+
 interface ConversationProps {
   promiseLine: string;
   starterPrompts: StarterPrompt[];
@@ -71,8 +78,7 @@ interface ConversationProps {
   stepByMessage: Map<string, number>;
   replayStep: number | null;
   onShowStep: (step: number) => void;
-  /** Bring this question to the top. */
-  scrollTarget: { messageId: string } | null;
+  scrollTarget: ScrollTarget | null;
   /** Layout classes: on a narrow screen one surface shows at a time. */
   className: string;
 }
@@ -381,7 +387,10 @@ export function Conversation({
     holdJump();
     box
       .querySelector(`[data-message="${CSS.escape(scrollTarget.messageId)}"]`)
-      ?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+      ?.scrollIntoView({
+        block: "start",
+        behavior: scrollTarget.instant ? "auto" : scrollBehavior(),
+      });
   }, [scrollTarget, className]);
 
   const onScroll = () => {
