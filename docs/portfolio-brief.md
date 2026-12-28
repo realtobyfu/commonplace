@@ -150,6 +150,8 @@ caught (a reasoning model silently eating its own token budget, hidden
 reasoning leaking into visible answers, cleaned citation text never reaching
 the client). Session persistence verified across a five-day gap: conversation
 and memory state intact on reopen, compressed cards rehydrate on demand.
-Unit and database tests run with `pnpm test`. All human decisions are made: the
+Unit and database tests run with `pnpm test`; the database tests are skipped
+without a local database. None of the numbered decisions (H1 to H7) is open: the
 last two, the H2 progress design and the final promise line (H7), were decided
-on 2026-07-09.
+on 2026-07-09. Later working notes in `docs/decisions.md` are still to be
+reviewed.

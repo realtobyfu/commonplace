@@ -331,7 +331,7 @@ It finds 10 of 31.
   item that was already in memory. It now names the first item that this step
   loaded. If nothing was loaded, it ends "to fit the budget."
 - **Nothing stored is changed.** Reasons already in the activity log keep their
-  wording, and some of those name the wrong item.
+  wording. None of those in the local copy names an item that was already loaded.
 - **H3 is not changed.** This makes it work as it was decided. The settings drawer
   now describes the weightings in the same terms, and says that relevance needs
   an embedding model.
@@ -354,8 +354,11 @@ It finds 10 of 31.
   rows lie after an answer, so counting between a question and its answer leaves
   them out.
 - **Citations stand in for the quality of the answer.** They are what is stored,
-  and they need no model. They prove that the cited passages were in memory. They
-  do not prove that the answer is right or that the passages support it.
+  and they need no model. They show which passages the model named. They do not
+  prove that the answer is right or that the passages support it. The question
+  chosen today was answered on 2026-07-17, a day before citations were first
+  checked against memory, so nothing on record proves that its 8 passages were
+  in memory either.
 - **Shared links have a preview.** Its title and description are the page's own.
   The picture, `app/opengraph-image.png`, is a real screenshot of the memory panel
   at that question, beside a title. It is a fixed file. It must be made again if
@@ -372,6 +375,8 @@ It finds 10 of 31.
   listener. A layer takes focus when it opens, Escape closes the one opened last,
   and focus goes back to the element that opened it. A reader who has clicked
   elsewhere keeps their place. A held Escape key closes one layer, not all.
+  A passage that is still loading when its sheet or the library closes no longer
+  opens afterwards.
 - **Only the two sheets keep Tab inside.** They dim the page and block it, so focus
   behind them would be lost. The page beside a drawer stays usable, so Tab can
   leave a drawer.

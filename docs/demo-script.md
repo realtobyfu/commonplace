@@ -1,9 +1,10 @@
 # Demo script — two minutes
 
 The §18 acceptance criteria, arranged as a walkthrough. Numbers in brackets
-are rough elapsed seconds. Before recording: start all four processes, and use a **fresh workspace** on the already-ingested
-philosophy pack (`POST /api/workspaces` — it inherits starter prompts and
-skips re-ingestion, so the empty state is pristine).
+are rough elapsed seconds. Before recording: start all four processes, and
+use a **fresh workspace** on the already-ingested philosophy pack
+(`POST /api/workspaces` — it inherits starter prompts and skips re-ingestion,
+so the empty state is pristine).
 
 ## Beat 1 — the empty state teaches the model [0:00–0:20]
 
