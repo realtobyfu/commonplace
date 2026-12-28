@@ -38,6 +38,7 @@ interface WorkspaceShellProps {
 }
 
 type Surface = "conversation" | "memory" | "shelf";
+type Drawer = "library" | "settings" | "activity";
 
 const MEMORY_OP_FAILED = "That change did not save. Try again.";
 
@@ -73,9 +74,8 @@ export function WorkspaceShell({ state, workLabel, startStep }: WorkspaceShellPr
   const [statusLine, setStatusLine] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [settings, setSettings] = useState<WorkspaceSettings>(state.settings);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [libraryOpen, setLibraryOpen] = useState(false);
-  const [timelineOpen, setTimelineOpen] = useState(false);
+  // One at a time: they share a place, so a second would hide the first.
+  const [drawer, setDrawer] = useState<Drawer | null>(null);
   const [pendingInterrupt, setPendingInterrupt] = useState<PendingInterrupt | null>(null);
   const [flashItemId, setFlashItemId] = useState<string | null>(null);
   const [openPassage, setOpenPassage] = useState<PassageDetail | null>(null);
@@ -319,6 +319,10 @@ export function WorkspaceShell({ state, workLabel, startStep }: WorkspaceShellPr
     if (messageId) setScrollTarget({ messageId });
   };
 
+  /** Closes that drawer only: settings that finish saving late must not close
+   *  another one opened since. */
+  const closeDrawer = (name: Drawer) => setDrawer((open) => (open === name ? null : open));
+
   const only = (name: Surface) =>
     surface === name ? "flex min-h-0 flex-1 lg:flex-none" : "hidden lg:flex";
   const tabs: Array<[Surface, React.ReactNode]> = [
@@ -403,39 +407,39 @@ export function WorkspaceShell({ state, workLabel, startStep }: WorkspaceShellPr
         busy={busy}
         now={now}
         onOp={memoryOp}
-        onOpenSettings={() => setSettingsOpen(true)}
-        onOpenTimeline={() => setTimelineOpen(true)}
-        onOpenLibrary={() => setLibraryOpen(true)}
+        onOpenSettings={() => setDrawer("settings")}
+        onOpenTimeline={() => setDrawer("activity")}
+        onOpenLibrary={() => setDrawer("library")}
         flashItemId={flashItemId}
         className={only("memory")}
       />
-      {libraryOpen && (
+      {drawer === "library" && (
         <div className="fixed top-0 right-0 z-20 h-dvh w-full max-w-[420px] border-l border-structure-strong shadow-xl">
           <ConceptLibrary
             workspaceId={state.workspace.id}
             workingSet={workingSet}
-            onClose={() => setLibraryOpen(false)}
+            onClose={() => closeDrawer("library")}
             onOp={memoryOp}
             onOpenPassage={openChip}
           />
         </div>
       )}
-      {settingsOpen && (
+      {drawer === "settings" && (
         <SettingsDrawerHost
           workspaceId={state.workspace.id}
           settings={settings}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => closeDrawer("settings")}
           onSaved={(s) => {
             setSettings(s);
             setBudget((b) => ({ ...b, total: s.tokenBudget }));
           }}
         />
       )}
-      {timelineOpen && (
+      {drawer === "activity" && (
         <div className="fixed top-0 right-0 z-20 h-dvh w-full max-w-[340px] border-l border-structure-strong">
           <ActivityTimeline
             workspaceId={state.workspace.id}
-            onClose={() => setTimelineOpen(false)}
+            onClose={() => closeDrawer("activity")}
           />
         </div>
       )}
@@ -444,12 +448,7 @@ export function WorkspaceShell({ state, workLabel, startStep }: WorkspaceShellPr
           workId={openWork.id}
           title={openWork.title}
           author={openWork.author}
-          // The passage sheet (z-30) opens above the work sheet (z-20).
-          // Both listen for Escape; while a passage is on top, the work
-          // sheet ignores it so one press closes one layer.
-          onClose={() => {
-            if (!openPassage) setOpenWork(null);
-          }}
+          onClose={() => setOpenWork(null)}
           onOpenPassage={openChip}
         />
       )}

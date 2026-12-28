@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
+import { CloseButton } from "./CloseButton";
+import { useLayer } from "./useLayer";
 
 /**
  * The activity timeline (§14) — "what did it just do": router decision →
@@ -106,6 +108,8 @@ function Row({ entry, latest }: { entry: TimelineEntry; latest: boolean }) {
 }
 
 export function ActivityTimeline({ workspaceId, onClose }: ActivityTimelineProps) {
+  const layerRef = useLayer<HTMLDivElement>({ onClose, trapTab: false });
+  const headingId = useId();
   const [entries, setEntries] = useState<TimelineEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -137,9 +141,18 @@ export function ActivityTimeline({ workspaceId, onClose }: ActivityTimelineProps
   }, [workspaceId]);
 
   return (
-    <div className="flex h-full flex-col bg-paper-recessed">
+    <div
+      ref={layerRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-labelledby={headingId}
+      className="flex h-full flex-col bg-paper-recessed outline-none"
+    >
       <div className="flex items-center justify-between border-b border-structure-strong px-5 py-4">
-        <h2 className="text-xs font-semibold tracking-[0.08em] text-ink-muted uppercase">
+        <h2
+          id={headingId}
+          className="text-xs font-semibold tracking-[0.08em] text-ink-muted uppercase"
+        >
           Activity
         </h2>
         <span className="flex items-center gap-3">
@@ -151,14 +164,7 @@ export function ActivityTimeline({ workspaceId, onClose }: ActivityTimelineProps
           >
             refresh
           </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close activity timeline"
-            className="text-ink-faint hover:text-ink"
-          >
-            ✕
-          </button>
+          <CloseButton label="Close activity timeline" onClick={onClose} className="-my-0.5 -mr-1.5" />
         </span>
       </div>
 

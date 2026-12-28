@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect } from "react";
 import { displayAuthor } from "@/lib/workspace/displayText";
+import { CloseButton } from "./CloseButton";
+import { useLayer } from "./useLayer";
 
 /**
  * The passage a provenance chip opens (§13.3): exact source text with its
@@ -71,17 +72,13 @@ export function PassageOverlay({
   passage: PassageDetail;
   onClose: () => void;
 }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const layerRef = useLayer<HTMLDivElement>({ onClose, trapTab: true });
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center bg-ink/25 p-3 sm:p-8"
+      className="fixed inset-0 z-30 flex items-center justify-center bg-ink/25 p-3 outline-none sm:p-8"
+      ref={layerRef}
+      tabIndex={-1}
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -108,27 +105,15 @@ export function PassageOverlay({
               )}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close passage"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-paper hover:text-ink"
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
+          <CloseButton label="Close passage" onClick={onClose} />
         </div>
-        <div className="overflow-y-auto px-5 py-6 sm:px-8">
+        {/* Focusable, so that a long passage can be scrolled with the keyboard. */}
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Passage text"
+          className="overflow-y-auto px-5 py-6 -outline-offset-2 sm:px-8"
+        >
           {reflowSource(passage.text).map((para, i) => (
             <p
               key={i}

@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { CloseButton } from "./CloseButton";
 import { RichText } from "./RichText";
+import { useLayer } from "./useLayer";
 import { displayAuthor } from "@/lib/workspace/displayText";
 import { stripSummaryPreamble } from "@/lib/workspace/summaryText";
 
@@ -41,6 +43,8 @@ export function ConceptLibrary({
   onOp: (op: "pin" | "unpin" | "evict" | "hydrate", itemType: string, itemId: string) => void;
   onOpenPassage: (passageId: string) => void;
 }) {
+  const layerRef = useLayer<HTMLDivElement>({ onClose, trapTab: false });
+  const headingId = useId();
   const [cards, setCards] = useState<ConceptCardData[] | null>(null);
   const [query, setQuery] = useState("");
 
@@ -71,23 +75,31 @@ export function ConceptLibrary({
   }, [cards, query]);
 
   return (
-    <div className="absolute inset-0 flex flex-col bg-paper-recessed">
+    <div
+      ref={layerRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-labelledby={headingId}
+      className="absolute inset-0 flex flex-col bg-paper-recessed outline-none"
+    >
       <div className="border-b border-structure-strong px-5 pt-4 pb-3">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-xs font-semibold tracking-[0.08em] text-ink-muted uppercase">
+            <h2
+              id={headingId}
+              className="text-xs font-semibold tracking-[0.08em] text-ink-muted uppercase"
+            >
               Concept library
             </h2>
             <p className="mt-1 text-xs text-ink-muted">On the shelf, not necessarily in memory.</p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close concept library" className="text-ink-faint hover:text-ink">
-            ✕
-          </button>
+          <CloseButton label="Close concept library" onClick={onClose} className="-mr-1.5" />
         </div>
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="Search concepts or thinkers"
+          aria-label="Search concepts or thinkers"
           className="mt-3 w-full rounded-md border border-structure-strong bg-white px-3 py-2 text-sm text-ink outline-none placeholder:text-ink-faint focus:border-verdigris"
         />
       </div>

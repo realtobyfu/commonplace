@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { NEVER_ASK, type WorkspaceSettings } from "@/lib/workspace/settings";
+import { CloseButton } from "./CloseButton";
 import { CostsSection } from "./CostsSection";
+import { useLayer } from "./useLayer";
 
 /**
  * Memory settings drawer — the H3/H5 tunables (§10.2 budget, staleness
@@ -27,6 +29,8 @@ export function SettingsDrawer({
   onClose,
   onSaved,
 }: SettingsDrawerProps) {
+  const layerRef = useLayer<HTMLDivElement>({ onClose, trapTab: false });
+  const headingId = useId();
   const [tokenBudget, setTokenBudget] = useState(settings.tokenBudget);
   const [stalenessWeight, setStalenessWeight] = useState(settings.stalenessWeight);
   const [relevanceWeight, setRelevanceWeight] = useState(settings.relevanceWeight);
@@ -58,19 +62,21 @@ export function SettingsDrawer({
   };
 
   return (
-    <div className="absolute inset-0 z-10 flex flex-col bg-paper-recessed">
+    <div
+      ref={layerRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-labelledby={headingId}
+      className="absolute inset-0 z-10 flex flex-col bg-paper-recessed outline-none"
+    >
       <div className="flex items-center justify-between border-b border-structure-strong px-5 py-4">
-        <h2 className="text-xs font-semibold tracking-[0.08em] text-ink-muted uppercase">
+        <h2
+          id={headingId}
+          className="text-xs font-semibold tracking-[0.08em] text-ink-muted uppercase"
+        >
           Memory settings
         </h2>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close settings"
-          className="text-ink-faint hover:text-ink"
-        >
-          ✕
-        </button>
+        <CloseButton label="Close settings" onClick={onClose} className="-my-0.5 -mr-1.5" />
       </div>
 
       <div className="flex-1 space-y-7 overflow-y-auto px-5 py-5">
@@ -79,15 +85,18 @@ export function SettingsDrawer({
           hint="How much the model holds at once. The meter fills toward this."
           value={`${tokenBudget.toLocaleString()} tokens`}
         >
-          <input
-            type="range"
-            min={16_000}
-            max={200_000}
-            step={8_000}
-            value={tokenBudget}
-            onChange={(e) => setTokenBudget(Number(e.target.value))}
-            className="w-full accent-[var(--color-ink)]"
-          />
+          {(slider) => (
+            <input
+              {...slider}
+              type="range"
+              min={16_000}
+              max={200_000}
+              step={8_000}
+              value={tokenBudget}
+              onChange={(e) => setTokenBudget(Number(e.target.value))}
+              className="w-full accent-[var(--color-ink)]"
+            />
+          )}
         </Field>
 
         <Field
@@ -101,15 +110,18 @@ export function SettingsDrawer({
           }
           value={stalenessWeight.toFixed(1)}
         >
-          <input
-            type="range"
-            min={0}
-            max={3}
-            step={0.5}
-            value={stalenessWeight}
-            onChange={(e) => setStalenessWeight(Number(e.target.value))}
-            className="w-full accent-[var(--color-ink)]"
-          />
+          {(slider) => (
+            <input
+              {...slider}
+              type="range"
+              min={0}
+              max={3}
+              step={0.5}
+              value={stalenessWeight}
+              onChange={(e) => setStalenessWeight(Number(e.target.value))}
+              className="w-full accent-[var(--color-ink)]"
+            />
+          )}
         </Field>
 
         <Field
@@ -123,15 +135,18 @@ export function SettingsDrawer({
           } Needs an embedding model. Without one, this has no effect.`}
           value={relevanceWeight.toFixed(1)}
         >
-          <input
-            type="range"
-            min={0}
-            max={3}
-            step={0.5}
-            value={relevanceWeight}
-            onChange={(e) => setRelevanceWeight(Number(e.target.value))}
-            className="w-full accent-[var(--color-ink)]"
-          />
+          {(slider) => (
+            <input
+              {...slider}
+              type="range"
+              min={0}
+              max={3}
+              step={0.5}
+              value={relevanceWeight}
+              onChange={(e) => setRelevanceWeight(Number(e.target.value))}
+              className="w-full accent-[var(--color-ink)]"
+            />
+          )}
         </Field>
 
         <Field
@@ -143,34 +158,41 @@ export function SettingsDrawer({
           }
           value={askEnabled ? `> ${askThreshold.toLocaleString()} tokens` : "off"}
         >
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={askEnabled}
-              onClick={() => setAskEnabled((v) => !v)}
-              className={`relative h-5 w-9 rounded-full transition-colors ${
-                askEnabled ? "bg-ink" : "bg-structure-strong"
-              }`}
-            >
-              <span
-                className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${
-                  askEnabled ? "left-[1.125rem]" : "left-0.5"
+          {({ id, "aria-describedby": hintId }) => (
+            <div className="flex items-center gap-3">
+              <button
+                id={id}
+                aria-describedby={hintId}
+                type="button"
+                role="switch"
+                aria-checked={askEnabled}
+                onClick={() => setAskEnabled((v) => !v)}
+                className={`relative h-5 w-9 rounded-full transition-colors ${
+                  askEnabled ? "bg-ink" : "bg-structure-strong"
                 }`}
-              />
-            </button>
-            {askEnabled && (
-              <input
-                type="range"
-                min={2_000}
-                max={40_000}
-                step={2_000}
-                value={askThreshold}
-                onChange={(e) => setAskThreshold(Number(e.target.value))}
-                className="flex-1 accent-[var(--color-ink)]"
-              />
-            )}
-          </div>
+              >
+                <span
+                  className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${
+                    askEnabled ? "left-[1.125rem]" : "left-0.5"
+                  }`}
+                />
+              </button>
+              {askEnabled && (
+                <input
+                  aria-label="Ask above this many tokens"
+                  aria-valuetext={`${askThreshold.toLocaleString()} tokens`}
+                  aria-describedby={hintId}
+                  type="range"
+                  min={2_000}
+                  max={40_000}
+                  step={2_000}
+                  value={askThreshold}
+                  onChange={(e) => setAskThreshold(Number(e.target.value))}
+                  className="flex-1 accent-[var(--color-ink)]"
+                />
+              )}
+            </div>
+          )}
         </Field>
 
         <div className="border-t border-structure pt-5">
@@ -195,6 +217,13 @@ export function SettingsDrawer({
   );
 }
 
+/** What ties a control to the label, hint and value shown around it. */
+interface ControlProps {
+  id: string;
+  "aria-describedby": string;
+  "aria-valuetext": string;
+}
+
 function Field({
   label,
   hint,
@@ -204,18 +233,26 @@ function Field({
   label: string;
   hint: string;
   value: string;
-  children: React.ReactNode;
+  children: (control: ControlProps) => React.ReactNode;
 }) {
+  const id = useId();
+  const hintId = `${id}-hint`;
   return (
     <div>
       <div className="flex items-baseline justify-between">
-        <label className="text-sm text-ink">{label}</label>
+        <label htmlFor={id} className="text-sm text-ink">
+          {label}
+        </label>
         <span className="font-mono text-[10px] text-ink-muted">
           {value}
         </span>
       </div>
-      <div className="mt-2">{children}</div>
-      <p className="mt-1.5 text-xs leading-relaxed text-ink-faint">{hint}</p>
+      <div className="mt-2">
+        {children({ id, "aria-describedby": hintId, "aria-valuetext": value })}
+      </div>
+      <p id={hintId} className="mt-1.5 text-xs leading-relaxed text-ink-faint">
+        {hint}
+      </p>
     </div>
   );
 }

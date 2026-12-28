@@ -363,3 +363,25 @@ It finds 10 of 31.
 - **The footer links to the source code.** Nothing in the app did before.
 - **Two documents were corrected.** The demo script no longer says that every
   claim is linked, and the portfolio briefing no longer calls H2 and H7 open.
+
+## Working notes 2026-12: layers and the keyboard (not yet reviewed by Tobias)
+
+- **One stack for everything that opens above the workspace.** The passage and
+  work sheets each listened for Escape. The three drawers ignored it and left
+  focus on the button they covered. All five now share one stack and one
+  listener. A layer takes focus when it opens, Escape closes the one opened last,
+  and focus goes back to the element that opened it. A reader who has clicked
+  elsewhere keeps their place. A held Escape key closes one layer, not all.
+- **Only the two sheets keep Tab inside.** They dim the page and block it, so focus
+  behind them would be lost. The page beside a drawer stays usable, so Tab can
+  leave a drawer.
+- **One drawer at a time.** The drawers share the right edge, so a second one hid
+  the first, which was still open underneath.
+- **The passage text can take focus**, so that a long passage can be scrolled with
+  the keyboard.
+- **Settings have names.** Every slider and the switch are tied to their label, hint
+  and value. Escape discards changes that were not applied, as the close button
+  does.
+- **Rejected: the native `<dialog>` element.** Its top layer and its handling of
+  Escape would do much of this. It also changes how all five layers are mounted
+  and stacked, which is a larger change to review.
