@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { estimateTokens } from "../chunking";
+import { countPromptTokens } from "./promptBudget";
 import {
+  renderCard,
   renderCompressedWorkSummary,
+  renderPassage,
   renderWorkSummary,
-} from "./memoryStore";
+} from "./renderItem";
 
 const summaries = [
   { passageId: "passage-1", ordinal: 1, text: "Opening argument about justice." },
@@ -39,6 +41,7 @@ describe("work-summary prompt rendering", () => {
     expect(rendered).toBe(
       [
         "## About The Republic",
+        "Section summaries written by a model, not the author's words. Cite them, but never put them in quotation marks.",
         "[p:passage-1] §1: Opening argument about justice.",
         "[p:passage-2] §2: Later argument about education.",
       ].join("\n"),
@@ -52,11 +55,16 @@ describe("work-summary prompt rendering", () => {
       orientationSummary: "A dialogue about justice, political order, and education.",
     });
 
-    // `workSummaryContent` derives compressedTokenCost from this exact helper.
-    // Keeping that representation shared prevents planner and prompt drift.
-    expect(estimateTokens(rendered)).toBe(Math.ceil(rendered.length / 4));
-    expect(estimateTokens(rendered)).toBeLessThan(
-      estimateTokens(
+    expect(
+      renderWorkSummary({
+        title: "The Republic",
+        orientationSummary: "A dialogue about justice, political order, and education.",
+        state: "compressed",
+        summaries,
+      }),
+    ).toBe(rendered);
+    expect(countPromptTokens(rendered)).toBeLessThan(
+      countPromptTokens(
         renderWorkSummary({
           title: "The Republic",
           orientationSummary: "A dialogue about justice, political order, and education.",
@@ -79,5 +87,30 @@ describe("work-summary prompt rendering", () => {
       "## About The Republic\nOrientation unavailable — hydrate this work to inspect its section summaries.",
     );
     expect(rendered).not.toContain(firstSummary!.text);
+  });
+});
+
+describe("card and passage prompt rendering", () => {
+  const passage = {
+    id: "passage-1",
+    text: "Justice is doing one's own business.",
+    ordinal: 12,
+    author: "plato",
+    workTitle: "The Republic",
+  };
+
+  it("carries the citation marker and the source line with a hydrated passage", () => {
+    expect(renderPassage(passage, "hydrated")).toBe(
+      "[p:passage-1] (plato, The Republic §12)\nJustice is doing one's own business.",
+    );
+    expect(renderPassage(passage, "compressed")).toBe("[compressed passage: The Republic §12]");
+  });
+
+  it("adds passages to a hydrated card and leaves them out of a compressed one", () => {
+    const card = { title: "Justice", body: "A note.", passages: [passage] };
+    expect(renderCard({ ...card, state: "hydrated" })).toBe(
+      `## Concept card: Justice\n\nA note.\n\n${renderPassage(passage, "hydrated")}`,
+    );
+    expect(renderCard({ ...card, state: "compressed" })).toBe("## Concept card: Justice\nA note.");
   });
 });

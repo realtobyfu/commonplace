@@ -14,6 +14,35 @@ memory here is the assembled prompt context on today's models — this is a
 design prototype for the long-context world, built honestly on the current
 one.
 
+**Live:** <https://commonplace-swart.vercel.app/>. The corpus there was read in
+advance; no ingestion runs behind it.
+
+![The workspace in three columns. Left, a shelf of works by Hegel, Kant, Nietzsche, Plato, Rousseau and Schopenhauer. Middle, the question "Can you tell me what scchopenhauer means by the blind will", marked "Memory: 2 loaded, 2 compressed", and its answer with links to the cited passages. Right, a panel headed "Memory at question 4": two cards loaded for this question, four compressed ones, and a list of what changed and why.](docs/screenshot.png)
+
+*A stored conversation at its fourth question, with memory rebuilt from its
+activity log.*
+
+## Where to look
+
+- [`lib/memory/index.ts`](lib/memory/index.ts): the memory planner, pure
+  functions that load what a question needs and pick what to compress so that it
+  fits the budget.
+- [`lib/workspace/loop.ts`](lib/workspace/loop.ts): one turn, from choosing
+  sources and planning memory to streaming the answer and storing its citations.
+- [`lib/workspace/quotes.ts`](lib/workspace/quotes.ts): finds the quotations in
+  an answer and matches them word for word against passages and summaries, without
+  a model.
+- [`lib/workspace/sampling.ts`](lib/workspace/sampling.ts) and
+  [`lexical.ts`](lib/workspace/lexical.ts): how a long work is sampled evenly, and
+  how keyword matches are ranked when there is no embedding model.
+- [`lib/workspace/memoryReplay.ts`](lib/workspace/memoryReplay.ts): rebuilds memory
+  at each question from the activity log, or shows nothing if the log does not
+  add up.
+- [`domain-packs/types.ts`](domain-packs/types.ts): what a corpus has to supply,
+  such as its sources, chunking rules, prompts and vocabulary.
+- [`worker/workflows/ingest.ts`](worker/workflows/ingest.ts): the Temporal workflow
+  that reads a corpus in batches and resumes after the last finished one.
+
 ## Retrieval-era vs. memory-era UX
 
 Most LLM products treat context as invisible plumbing: every question triggers
@@ -24,9 +53,12 @@ looking at, so they can't correct it when it looks at the wrong thing.
 Commonplace inverts that. The working set **persists** — across turns and
 across sessions — and it's **visible and steerable**: the panel shows every
 card the model holds, the agent narrates each hydration and eviction in plain
-language, pins are inviolable, and provenance chips link every claim to the
-exact passages that were in memory when the sentence was written. Context
-stops being plumbing and becomes the product surface.
+language, pins are inviolable, and provenance chips link cited claims to
+passages that were in memory when the sentence was written. A finished
+conversation can be stepped through question by question, with memory rebuilt
+from its activity log. Quotations are
+checked word for word against the texts. Context stops being plumbing and
+becomes the product surface.
 
 Both eras coexist honestly in this codebase. When a question is covered by a
 concept card, the router hydrates it — that's the memory era. When nothing
@@ -65,12 +97,19 @@ pnpm dev
 ```
 
 Verify the plumbing: `pnpm tsx scripts/run-hello.ts` runs a trivial workflow;
-its trace appears in Jaeger at <http://localhost:16686>.
+its trace appears in Jaeger at <http://localhost:16686>. Set
+`NEXT_PUBLIC_TRACE_BASE_URL` to that address and each entry in the activity
+timeline links to its trace.
 
 ### Open a workspace
 
-The home page (`/`) is a placeholder — the real app lives at `/w/<id>`, and a
-workspace is created via the API (there's no "new workspace" button yet):
+The home page (`/`) lists both corpora and the workspaces opened on them. On a
+corpus that has not been read yet, **Read this corpus** starts ingestion and
+opens its progress screen. Afterwards **New workspace** opens a fresh one,
+without reading anything again. With `DEMO_READ_ONLY=1`, as on the live demo,
+neither button is shown.
+
+The same can be done through the API:
 
 ```sh
 curl -X POST http://localhost:3000/api/workspaces \
@@ -78,16 +117,12 @@ curl -X POST http://localhost:3000/api/workspaces \
   -d '{"packId":"philosophy"}'
 ```
 
-This returns `{ workspace: { id, ... }, ingestJobId }`. If the pack hasn't
-been ingested yet, `ingestJobId` is non-null — watch it narrate at
-`http://localhost:3000/ingest/<workspace.id>`. Once ingestion finishes (or
-immediately, if it was already done — a fresh workspace on an ingested pack
-inherits its starter prompts and skips re-ingestion), open
-`http://localhost:3000/w/<workspace.id>`.
+This returns `{ workspace: { id, ... }, ingestJobId }`. If `ingestJobId` is not
+null, progress is at `http://localhost:3000/ingest/<workspace.id>`. The
+workspace itself is at `http://localhost:3000/w/<workspace.id>`.
 
-Swap `"packId":"swift-evolution"` for the second domain pack (P9's
-generalization proof — same UI, Swift Evolution proposals instead of
-philosophy).
+Swap `"packId":"swift-evolution"` for the second domain pack: the same UI, with
+Swift Evolution proposals instead of philosophy.
 
 ## Corpus
 
@@ -140,8 +175,8 @@ stand in for Hegel (recorded in `corpus/manifest.json`).
 
 ### Second pack: Swift Evolution
 
-The generalization proof (P9): 20 Swift Evolution proposals (~94K words,
-Swift 3→6) ingested through the identical pipeline — same chunker (markdown
+A test of whether the design works for another subject: 20 Swift Evolution
+proposals (~94K words, Swift 3→6) ingested through the identical pipeline — same chunker (markdown
 headings instead of Gutenberg-uppercase ones), same card synthesis, same UI
 with "Proposal" vocabulary from the pack config. Proposal texts are Apache License 2.0 with Runtime Library Exception (from
 [swiftlang/swift-evolution](https://github.com/swiftlang/swift-evolution));
@@ -149,8 +184,35 @@ per-proposal authorship and license notes live in
 `corpus/swift-evolution/manifest.json`. Zero code changes outside
 `domain-packs/` and `corpus/`.
 
+## Evals
+
+Scripts in `eval/`, run with `pnpm tsx eval/<name>.ts` against an ingested
+database.
+
+| Script | Measures | Needs |
+|---|---|---|
+| `retrieval` | Whether keyword and embedding search find passages by the expected author, and the reviewed passages themselves | Ollama for the embedding half |
+| `routing` | Whether the embedding shortlist holds the cards and works linked to the reviewed passages; `--router` also scores the model's picks | Ollama; a Groq key with `--router` |
+| `sweep-routing` | The same, across several shortlist sizes | Ollama; a Groq key with `--router` |
+| `faithfulness` | How many claims in stored answers are supported by the passages that were in the prompt | A Groq key |
+| `quotes` | How many quotations in stored answers are in the texts word for word | Nothing else |
+| `validate-golden` | Whether the golden set's passage ids still exist | Nothing else |
+
+The golden set (`eval/golden.ts`) is small: 15 questions. Its passage ids belong
+to one ingested database, so scores on reviewed passages need new ids after a
+fresh ingestion. The faithfulness judge is the same model that writes the
+answers. No results are checked in.
+
 ## Development
 
-- `pnpm typecheck && pnpm lint && pnpm test` — the phase-exit bar.
-- `docs/decisions.md` — dated HUMAN GATE verdicts (H1–H7).
-- `docs/ralph/progress.md` — one paragraph per completed build phase.
+- `pnpm typecheck && pnpm lint && pnpm test && pnpm build` runs every check.
+  None of them needs a model key.
+- `pnpm test` skips the database tests unless `DATABASE_URL` is set and points at
+  this machine. They need a migrated Postgres with pgvector, such as the one in
+  `docker-compose.yml`, and they remove the rows they add. `.env` is not read by
+  the tests, so set the variable in the shell.
+- `pnpm build` needs no database. It downloads the page fonts from Google.
+- `.github/workflows/ci.yml` runs the same checks against an empty Postgres.
+- `docs/decisions.md` holds dated design decisions with their reasons. Its
+  sections headed "Working notes" have not been reviewed yet.
+- `docs/ralph/progress.md` has one paragraph per completed build phase.

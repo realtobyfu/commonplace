@@ -12,11 +12,22 @@ export * from "./types";
 
 /**
  * The working-memory manager (§10.2). Pure, unit-tested, no LLM or DB calls.
- * Given the current working set and what the next answer requires, computes
- * the cheapest set of evictions: never pinned, prefer stale + unpinned +
- * low-weight, compress rather than drop (the card/summary stays behind as
- * `state: "compressed"` — raw passages leave, nothing is deleted).
+ * Given the current working set and what the next answer requires, makes one
+ * greedy pass: compress the unpinned item with the highest eviction score, then
+ * the next, until the set fits the budget. It does not look for the smallest
+ * set of items that would do. Items are compressed, not dropped (the
+ * card/summary stays behind as `state: "compressed"` — raw passages leave,
+ * nothing is deleted).
  */
+
+/**
+ * How much an item counts against its age when something has to be compressed.
+ * A concept card gathers passages around one idea, so it counts for more than
+ * a single work or passage. The type alone decides, so nothing is stored.
+ */
+export function importanceOf(itemType: ItemType): number {
+  return itemType === "card" ? 2 : 1;
+}
 
 function pluralTurns(n: number): string {
   return `${n} turn${n === 1 ? "" : "s"}`;
@@ -28,7 +39,9 @@ function compressReason(
   incomingLabel?: string,
 ): string {
   const staleness = pluralTurns(Math.max(0, currentTurn - item.lastTouchedAtTurn));
-  const room = incomingLabel ? ` — needed room for *${incomingLabel}*` : "";
+  const room = incomingLabel
+    ? ` — needed room for *${incomingLabel}*`
+    : " — to fit the budget";
   return `Compressed *${item.title}* — untouched for ${staleness}${room}.`;
 }
 
@@ -61,7 +74,9 @@ function evictionScore(
 
 /**
  * Compress unpinned hydrated items, most-evictable first (see evictionScore),
- * until the set fits the budget or no more candidates remain. `protectedKeys`
+ * until the set fits the budget or no more candidates remain. On equal scores
+ * the item untouched for longer goes first; the id only settles what is left.
+ * `incomingLabel` names what was just loaded, if anything was. `protectedKeys`
  * (this turn's required items) are never picked, so a plan never evicts the
  * very thing it just loaded.
  */
@@ -97,6 +112,7 @@ function evictToFit(input: {
       (a, b) =>
         evictionScore(b, currentTurn, stalenessWeight, relevanceWeight) -
           evictionScore(a, currentTurn, stalenessWeight, relevanceWeight) ||
+        a.lastTouchedAtTurn - b.lastTouchedAtTurn ||
         a.itemId.localeCompare(b.itemId),
     );
 
@@ -148,7 +164,7 @@ export function plan(input: {
         state: "hydrated",
         pinned: false,
         lastTouchedAtTurn: currentTurn,
-        weight: req.weight ?? 1,
+        weight: req.weight ?? importanceOf(req.itemType),
         hydratedTokenCost: req.hydratedTokenCost,
         compressedTokenCost: req.compressedTokenCost,
       };
@@ -184,7 +200,7 @@ export function plan(input: {
     protectedKeys,
     stalenessWeight,
     relevanceWeight,
-    incomingLabel: required[0]?.title,
+    incomingLabel: loads[0]?.title,
   });
 
   return { nextSet, loads, ops: [...hydrateOps, ...ops], usedTokens, overBudget };
@@ -262,6 +278,7 @@ export function manualHydrate(input: {
   const key = itemKey(target);
   const working = currentSet.map((item) => ({ ...item }));
   const existing = working.find((i) => itemKey(i) === key);
+  const alreadyHydrated = existing?.state === "hydrated";
   const hydrateOp: MemoryOp = {
     op: "hydrate",
     itemType: target.itemType,
@@ -280,7 +297,7 @@ export function manualHydrate(input: {
       state: "hydrated",
       pinned: false,
       lastTouchedAtTurn: currentTurn,
-      weight: target.weight ?? 1,
+      weight: target.weight ?? importanceOf(target.itemType),
       hydratedTokenCost: target.hydratedTokenCost,
       compressedTokenCost: target.compressedTokenCost,
     });
@@ -293,7 +310,7 @@ export function manualHydrate(input: {
     protectedKeys: new Set([key]),
     stalenessWeight,
     relevanceWeight,
-    incomingLabel: target.title,
+    incomingLabel: alreadyHydrated ? undefined : target.title,
   });
 
   return { nextSet, ops: [hydrateOp, ...ops], usedTokens, overBudget };

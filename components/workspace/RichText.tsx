@@ -1,12 +1,14 @@
 "use client";
 
 import { Fragment, type ReactNode } from "react";
+import { isRule, widenThinSpaces } from "@/lib/workspace/displayText";
+import { CITATION_RE, citationIds } from "@/lib/workspace/provenance";
 
 /**
  * Lightweight markdown renderer for model-authored prose (§13.3). Answers,
  * card summaries, and starter prompts arrive as a markdown subset —
  * **bold**, *italic* / _italic_, `code`, ###/## headings, ordered and
- * unordered lists, > quotes — which was previously shown raw. No external
+ * unordered lists, > quotes, --- rules, ``` code blocks — which was previously shown raw. No external
  * dependency: the subset is small and the corpus voice depends on
  * controlling exactly how each piece renders.
  *
@@ -25,15 +27,8 @@ interface RichTextProps {
   className?: string;
 }
 
-const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
-
-// Any bracketed citation attempt, well-formed or not:
-//   [[p:UUID]]  [[UUID]]  [[p:UUID]§0]  [[p:11]]  【p:30】
-const CITE_TOKEN_RE =
-  /\[\[(?:p:)?[^[\]]{1,60}\](?:§\d+)?\]|【\s*p:[^】]{0,40}】/gi;
-
 // A token still being streamed: an unclosed "[[…" at end of text.
-const PARTIAL_CITE_RE = /\[\[[^\]]{0,60}$|【[^】]{0,40}$/;
+const PARTIAL_CITE_RE = /\[\[[^\]]{0,200}$|\[p:[^\]]{0,200}$|【[^】]{0,200}$/;
 
 type InlineNode =
   | { kind: "text"; value: string }
@@ -42,54 +37,46 @@ type InlineNode =
   | { kind: "code"; value: string }
   | { kind: "cite"; passageId: string };
 
+// Stand-ins for lifted citations: private-use characters no prose contains.
+const HELD_CITE_RE = /\uE000(\d+)\uE001/g;
+
 /** Split inline markdown into nodes. Handles `code` first (its contents are
- *  verbatim), then **bold**, then *italic* / _italic_. */
+ *  verbatim), then **bold**, then *italic* / _italic_. Citations are held
+ *  back until the emphasis is parsed, so one inside **bold** keeps its bold. */
 function parseInline(text: string): InlineNode[] {
   const nodes: InlineNode[] = [];
-  // Tokenize code spans and citations first — neither nests.
-  const parts = text.split(/(`[^`]+`)/g);
-  for (const part of parts) {
+  for (const part of text.split(/(`[^`]+`)/g)) {
     if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
       nodes.push({ kind: "code", value: part.slice(1, -1) });
       continue;
     }
-    let rest = part;
-    CITE_TOKEN_RE.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    let cursor = 0;
-    const segs: InlineNode[] = [];
-    while ((m = CITE_TOKEN_RE.exec(rest)) !== null) {
-      if (m.index > cursor) segs.push(...parseEmphasis(rest.slice(cursor, m.index)));
-      const uuid = m[0].match(UUID_RE);
-      if (uuid) segs.push({ kind: "cite", passageId: uuid[0].toLowerCase() });
-      cursor = m.index + m[0].length;
-    }
-    if (cursor < rest.length) {
-      rest = rest.slice(cursor);
-      // Hide a half-streamed trailing token.
-      const partial = rest.match(PARTIAL_CITE_RE);
-      if (partial) rest = rest.slice(0, partial.index);
-      segs.push(...parseEmphasis(rest));
-    }
-    nodes.push(...segs);
+    const cites: string[] = [];
+    const held = part
+      .replace(CITATION_RE, (marker) =>
+        citationIds(marker)
+          .map((id) => `\uE000${cites.push(id) - 1}\uE001`)
+          .join(""),
+      )
+      .replace(PARTIAL_CITE_RE, ""); // hide a half-streamed trailing token
+    nodes.push(...parseEmphasis(held, cites));
   }
   return nodes;
 }
 
-function parseEmphasis(text: string): InlineNode[] {
+function parseEmphasis(text: string, cites: string[]): InlineNode[] {
   const nodes: InlineNode[] = [];
   const parts = text.split(/(\*\*[^*]+\*\*)/g);
   for (const part of parts) {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
-      nodes.push({ kind: "bold", children: parseItalic(part.slice(2, -2)) });
+      nodes.push({ kind: "bold", children: parseItalic(part.slice(2, -2), cites) });
     } else {
-      nodes.push(...parseItalic(part));
+      nodes.push(...parseItalic(part, cites));
     }
   }
   return nodes;
 }
 
-function parseItalic(text: string): InlineNode[] {
+function parseItalic(text: string, cites: string[]): InlineNode[] {
   const nodes: InlineNode[] = [];
   const parts = text.split(/(\*[^*\s][^*]*\*|\b_[^_]+_\b)/g);
   for (const part of parts) {
@@ -98,12 +85,22 @@ function parseItalic(text: string): InlineNode[] {
       ((part.startsWith("*") && part.endsWith("*")) ||
         (part.startsWith("_") && part.endsWith("_")))
     ) {
-      nodes.push({ kind: "italic", children: [{ kind: "text", value: part.slice(1, -1) }] });
-    } else if (part) {
-      nodes.push({ kind: "text", value: part });
+      nodes.push({ kind: "italic", children: placeCites(part.slice(1, -1), cites) });
+    } else {
+      nodes.push(...placeCites(part, cites));
     }
   }
   return nodes;
+}
+
+/** Plain text with its held citations put back. */
+function placeCites(text: string, cites: string[]): InlineNode[] {
+  // split() with one group alternates text and captured index.
+  return text.split(HELD_CITE_RE).flatMap((part, i): InlineNode[] => {
+    if (i % 2 === 0) return part ? [{ kind: "text", value: part }] : [];
+    const passageId = cites[Number(part)];
+    return passageId ? [{ kind: "cite", passageId }] : [];
+  });
 }
 
 function InlineNodes({
@@ -121,7 +118,7 @@ function InlineNodes({
         const key = `${keyPrefix}-${i}`;
         switch (n.kind) {
           case "text":
-            return <Fragment key={key}>{n.value}</Fragment>;
+            return <Fragment key={key}>{widenThinSpaces(n.value)}</Fragment>;
           case "bold":
             return (
               <strong key={key} className="font-semibold">
@@ -157,6 +154,8 @@ type Block =
   | { kind: "p"; text: string }
   | { kind: "h"; depth: number; text: string }
   | { kind: "quote"; text: string }
+  | { kind: "code"; text: string }
+  | { kind: "rule" }
   | { kind: "ol"; start: number; items: string[] }
   | { kind: "ul"; items: string[] }
   | { kind: "table"; rows: string[][]; hasHeader: boolean };
@@ -181,7 +180,23 @@ function parseBlocks(text: string): Block[] {
       para = [];
     }
   };
+  let fence: string[] | null = null;
   for (const line of lines) {
+    if (/^\s*```/.test(line)) {
+      flush();
+      if (fence) blocks.push({ kind: "code", text: fence.join("\n") });
+      fence = fence ? null : [];
+      continue;
+    }
+    if (fence) {
+      fence.push(line);
+      continue;
+    }
+    if (isRule(line)) {
+      flush();
+      blocks.push({ kind: "rule" });
+      continue;
+    }
     const heading = line.match(/^(#{1,4})\s+(.*)$/);
     // Models often mark section headings as a lone fully-bold line instead
     // of ###. Without this, a bold heading directly after a list is
@@ -248,6 +263,8 @@ function parseBlocks(text: string): Block[] {
       }
     }
   }
+  // Still open: the answer is streaming, or was cut short.
+  if (fence?.length) blocks.push({ kind: "code", text: fence.join("\n") });
   flush();
   return blocks;
 }
@@ -276,6 +293,17 @@ export function RichText({ text, renderCitation, className }: RichTextProps) {
                 <InlineNodes nodes={parseInline(b.text)} renderCitation={renderCitation} keyPrefix={`q${i}`} />
               </blockquote>
             );
+          case "code":
+            return (
+              <pre
+                key={i}
+                className="my-4 overflow-x-auto rounded bg-ink/[0.06] px-3.5 py-3 font-mono text-[12.5px] leading-relaxed"
+              >
+                {b.text}
+              </pre>
+            );
+          case "rule":
+            return <hr key={i} className="my-6 border-structure" />;
           case "ol":
             return (
               <ol

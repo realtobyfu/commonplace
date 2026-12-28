@@ -1,7 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { CloseButton } from "./CloseButton";
 import { RichText } from "./RichText";
+import { useLayer } from "./useLayer";
+import { displayAuthor } from "@/lib/workspace/displayText";
 import { stripSummaryPreamble } from "@/lib/workspace/summaryText";
 
 interface ConceptCardData {
@@ -40,6 +43,8 @@ export function ConceptLibrary({
   onOp: (op: "pin" | "unpin" | "evict" | "hydrate", itemType: string, itemId: string) => void;
   onOpenPassage: (passageId: string) => void;
 }) {
+  const layerRef = useLayer<HTMLDivElement>({ onClose, trapTab: false });
+  const headingId = useId();
   const [cards, setCards] = useState<ConceptCardData[] | null>(null);
   const [query, setQuery] = useState("");
 
@@ -62,28 +67,39 @@ export function ConceptLibrary({
     const needle = query.trim().toLowerCase();
     if (!needle) return cards ?? [];
     return (cards ?? []).filter((card) =>
-      [card.title, card.body, ...card.authorScope].join(" ").toLowerCase().includes(needle),
+      [card.title, card.body, ...card.authorScope, ...card.authorScope.map(displayAuthor)]
+        .join(" ")
+        .toLowerCase()
+        .includes(needle),
     );
   }, [cards, query]);
 
   return (
-    <div className="absolute inset-0 flex flex-col bg-paper-recessed">
+    <div
+      ref={layerRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-labelledby={headingId}
+      className="absolute inset-0 flex flex-col bg-paper-recessed outline-none"
+    >
       <div className="border-b border-structure-strong px-5 pt-4 pb-3">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-xs font-semibold tracking-[0.08em] text-ink/60 uppercase">
+            <h2
+              id={headingId}
+              className="text-xs font-semibold tracking-[0.08em] text-ink-muted uppercase"
+            >
               Concept library
             </h2>
             <p className="mt-1 text-xs text-ink-muted">On the shelf, not necessarily in memory.</p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close concept library" className="text-ink/40 hover:text-ink">
-            ✕
-          </button>
+          <CloseButton label="Close concept library" onClick={onClose} className="-mr-1.5" />
         </div>
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="Search concepts or thinkers"
+          aria-label="Search concepts or thinkers"
           className="mt-3 w-full rounded-md border border-structure-strong bg-white px-3 py-2 text-sm text-ink outline-none placeholder:text-ink-faint focus:border-verdigris"
         />
       </div>
@@ -132,19 +148,28 @@ function LibraryCard({
       .catch(() => setPassages([]));
   }, [card.id, expanded, passages]);
 
-  const state = memory?.pinned ? "Pinned" : memory?.state === "hydrated" ? "In memory" : memory ? "Compressed" : "On shelf";
+  const loaded = memory?.state === "hydrated";
+  const state = !memory
+    ? "On shelf"
+    : memory.pinned
+      ? loaded
+        ? "Pinned"
+        : "Pinned, compressed"
+      : loaded
+        ? "In memory"
+        : "Compressed";
   const hydrate = !memory || memory.state === "compressed";
   return (
     <article className="rounded-lg border border-structure-strong bg-white p-3 shadow-sm">
       <button type="button" onClick={() => setExpanded((value) => !value)} className="w-full text-left">
         <div className="flex items-start justify-between gap-2">
           <h3 className="font-corpus text-[16px] leading-snug text-ink">{card.title}</h3>
-          <span className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[9px] ${memory ? "bg-verdigris-wash text-verdigris" : "bg-paper-recessed text-ink-faint"}`}>
+          <span className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[9px] ${loaded ? "bg-verdigris-wash text-verdigris" : "bg-paper-recessed text-ink-faint"}`}>
             {state}
           </span>
         </div>
         <p className="mt-1 font-mono text-[10px] text-ink-faint">
-          {card.authorScope.join(" · ")} · {card.passageCount} passages
+          {card.authorScope.map(displayAuthor).join(" · ")} · {card.passageCount} passages
         </p>
       </button>
       {expanded && (

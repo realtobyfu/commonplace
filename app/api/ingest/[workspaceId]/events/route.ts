@@ -1,5 +1,6 @@
 import { asc, eq, gt, sql, sum } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
+import { rejectBadId } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,8 @@ export async function GET(
   { params }: { params: Promise<{ workspaceId: string }> },
 ) {
   const { workspaceId } = await params;
+  const badId = rejectBadId("workspace", workspaceId);
+  if (badId) return badId;
   const workspace = await db.query.workspaces.findFirst({
     where: eq(schema.workspaces.id, workspaceId),
   });

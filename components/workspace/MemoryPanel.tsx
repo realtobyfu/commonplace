@@ -1,8 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ReplayControls } from "@/components/workspace/ReplayControls";
 import { RichText } from "@/components/workspace/RichText";
+import type { MemoryStep, MemoryStepItem } from "@/lib/workspace/memoryReplay";
+import { CITATION_RE } from "@/lib/workspace/provenance";
 import { stripSummaryPreamble } from "@/lib/workspace/summaryText";
+import { formatRelativeTime } from "@/lib/workspace/time";
 
 /**
  * The memory panel (§13.2) — the signature surface. Budget meter, cards in
@@ -10,6 +14,8 @@ import { stripSummaryPreamble } from "@/lib/workspace/summaryText";
  * the op feed, and the condense/unfold choreography: hydration unfolds a
  * card over ~400ms, eviction condenses it on the same curve, and a
  * simultaneous swap reads as one motion. Drop target for drag-from-shelf.
+ * The panel can also show memory as it was at an earlier question. That view is
+ * rebuilt from the activity log and cannot be changed.
  * Reduced motion falls back to a crossfade (global rule in globals.css).
  */
 
@@ -17,8 +23,10 @@ export interface WorkingMemoryCard {
   id: string;
   itemType: string;
   title: string;
-  state: "pinned" | "hydrated" | "compressed";
-  passageCount: number;
+  state: "hydrated" | "compressed";
+  pinned: boolean;
+  inContextCount: number;
+  linkedCount: number;
   tokenCost: number;
 }
 
@@ -41,6 +49,15 @@ interface MemoryPanelProps {
   cards: WorkingMemoryCard[];
   budget: { used: number; total: number };
   recentOps: RecentOp[];
+  /** Memory at each question, or null when the log cannot show it. */
+  steps: MemoryStep[] | null;
+  /** The step on view; null is the present. */
+  replayStep: number | null;
+  onReplayStep: (step: number | null) => void;
+  /** A question is being answered. */
+  busy: boolean;
+  /** The time that ages in the op feed are counted from. */
+  now: string;
   onOp: (
     op: "pin" | "unpin" | "evict" | "hydrate",
     itemType: string,
@@ -51,33 +68,52 @@ interface MemoryPanelProps {
   onOpenLibrary: () => void;
   /** Set briefly when a provenance chip names a card in the working set. */
   flashItemId: string | null;
+  /** Layout classes: on a narrow screen one surface shows at a time. */
+  className: string;
 }
 
 const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
-
-// Mirrors RichText's citation-token shapes (§13.3) so one-line previews can
-// strip [[p:UUID]] / [[p:UUID]§0] / 【p:30】 without pulling in the full
-// block renderer for a single truncated line.
-const CITE_STRIP_RE =
-  /\[\[(?:p:)?[^[\]]{1,60}\](?:§\d+)?\]|【\s*p:[^】]{0,40}】/gi;
 
 /** Plain-text preview: scaffolding preamble out, citation tokens out,
  *  markdown syntax chars out. */
 function previewText(text: string): string {
   return stripSummaryPreamble(text)
-    .replace(CITE_STRIP_RE, "")
+    .replace(CITATION_RE, "")
     .replace(/[`*_#]|^>\s?/gm, "")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-function formatRelativeTime(iso: string): string {
-  const diffMs = Date.now() - new Date(iso).getTime();
-  const min = Math.floor(diffMs / 60_000);
-  if (min < 1) return "just now";
-  if (min < 60) return `${min}m ago`;
-  const hr = Math.floor(min / 60);
-  return `${hr}h ago`;
+export function memoryPercent(budget: { used: number; total: number }): number {
+  return Math.min(100, Math.round((budget.used / budget.total) * 100));
+}
+
+/** What a loaded item puts in the prompt: "8 of 40 passages", "6 passages". */
+function loadedCount(card: WorkingMemoryCard): string {
+  const { inContextCount, linkedCount } = card;
+  const noun = card.itemType === "work_summary" ? "section" : "passage";
+  const counts =
+    inContextCount === linkedCount ? `${linkedCount}` : `${inContextCount} of ${linkedCount}`;
+  return `${counts} ${noun}${linkedCount === 1 ? "" : "s"}`;
+}
+
+/** What an earlier step did with an item. */
+function PastNote({ item }: { item: MemoryStepItem }) {
+  if (!item.change && item.state === "compressed") return null;
+  const tone =
+    item.change === "loaded"
+      ? "text-verdigris"
+      : item.change === "compressed"
+        ? "text-ink"
+        : "text-ink-faint";
+  return (
+    <p className={`mt-1 font-mono text-[10px] ${tone}`}>
+      {item.change
+        ? // The reader's own change was not made for the question.
+          `${item.change}${item.byReader ? "" : " for this question"}`
+        : "already loaded"}
+    </p>
+  );
 }
 
 /** Render *emphasis* in op reasons as italics — reasons name works/cards. */
@@ -145,6 +181,42 @@ function PinGlyph({ filled = false }: { filled?: boolean }) {
   );
 }
 
+/** One card op. A compressed card gives its width to its name, so there the op
+ *  is an icon whose name says what it does, and to which card. */
+function OpButton({
+  word,
+  verb,
+  again = false,
+  cardTitle,
+  iconOnly,
+  onClick,
+  className = "",
+  children,
+}: {
+  word: string;
+  verb: string;
+  again?: boolean;
+  cardTitle: string;
+  iconOnly: boolean;
+  onClick: () => void;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const name = iconOnly ? `${verb} ${cardTitle}${again ? " again" : ""}` : undefined;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={name}
+      title={name}
+      className={`btn-ghost ${iconOnly ? "h-7 w-7 justify-center p-0" : ""} ${className}`}
+    >
+      <Icon>{children}</Icon>
+      {!iconOnly && word}
+    </button>
+  );
+}
+
 function GhostCards() {
   return (
     <div className="space-y-3 pt-1">
@@ -169,6 +241,7 @@ function Card({
   expanded,
   onToggleExpand,
   onOp,
+  past,
 }: {
   card: WorkingMemoryCard;
   isNew: boolean;
@@ -176,9 +249,11 @@ function Card({
   expanded: boolean;
   onToggleExpand: () => void;
   onOp: MemoryPanelProps["onOp"];
+  /** Read-only: the item as it was at an earlier question. */
+  past: MemoryStepItem | null;
 }) {
-  const isCompressed = card.state === "compressed";
-  const isPinned = card.state === "pinned";
+  const isCompressed = (past ?? card).state === "compressed";
+  const isPinned = (past ?? card).pinned;
   const [passages, setPassages] = useState<DrillPassage[] | null>(null);
   const [openPassage, setOpenPassage] = useState<string | null>(null);
 
@@ -196,66 +271,67 @@ function Card({
     };
   }, [expanded, passages, card.itemType, card.id]);
 
-  // Compressed collapses to a single row; hydrated/pinned carry a second
-  // row (count + ops), so the collapsed clip is taller.
-  const maxHeight = expanded ? "26rem" : isCompressed ? "2.75rem" : "6rem";
+  // Compressed collapses to its title, two lines at most; hydrated/pinned
+  // carry a second row (count + ops), so the collapsed clip is taller.
+  const maxHeight = expanded ? "26rem" : isCompressed && !past ? "4rem" : "6rem";
+  const titleTip = `${card.title} — ${expanded ? "collapse" : "show the passages underneath"}`;
 
-  // Ops are ALWAYS rendered (discoverable without hovering), just subdued
-  // until the card is hovered or focused.
-  const opsClass =
-    "flex shrink-0 items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100";
+  // Ops are ALWAYS rendered (discoverable without hovering), at full strength
+  // so that they can be read.
+  const opsClass = "flex shrink-0 items-center gap-1";
 
+  const pinMark = isPinned && (
+    <span className="shrink-0 text-pin-amber" role="img" aria-label="Pinned">
+      <PinGlyph filled />
+    </span>
+  );
+
+  const opProps = { iconOnly: isCompressed, cardTitle: card.title };
   const pinOp = isPinned ? (
-    <button
-      type="button"
+    <OpButton
+      {...opProps}
+      word="unpin"
+      verb="Unpin"
       onClick={() => onOp("unpin", card.itemType, card.id)}
-      className="btn-ghost"
     >
-      <Icon>
-        <path d="M6 3h12v18l-6-4.5L6 21z" />
-        <path d="M4 4l16 16" />
-      </Icon>
-      unpin
-    </button>
+      <path d="M6 3h12v18l-6-4.5L6 21z" />
+      <path d="M4 4l16 16" />
+    </OpButton>
   ) : (
-    <button
-      type="button"
+    <OpButton
+      {...opProps}
+      word="pin"
+      verb="Pin"
       onClick={() => onOp("pin", card.itemType, card.id)}
-      className="btn-ghost hover:text-pin-amber"
+      className="hover:text-pin-amber"
     >
-      <Icon>
-        <path d="M6 3h12v18l-6-4.5L6 21z" />
-      </Icon>
-      pin
-    </button>
+      <path d="M6 3h12v18l-6-4.5L6 21z" />
+    </OpButton>
   );
 
   const stateOp = isCompressed ? (
-    <button
-      type="button"
+    <OpButton
+      {...opProps}
+      word="hydrate"
+      verb="Load"
+      again
       onClick={() => onOp("hydrate", card.itemType, card.id)}
-      className="btn-ghost"
     >
-      <Icon>
-        {/* chevrons-out — the card re-expands into the working set */}
-        <path d="m7 15 5 5 5-5" />
-        <path d="m7 9 5-5 5 5" />
-      </Icon>
-      hydrate
-    </button>
+      {/* chevrons-out — the card re-expands into the working set */}
+      <path d="m7 15 5 5 5-5" />
+      <path d="m7 9 5-5 5 5" />
+    </OpButton>
   ) : !isPinned ? (
-    <button
-      type="button"
+    <OpButton
+      {...opProps}
+      word="compress"
+      verb="Compress"
       onClick={() => onOp("evict", card.itemType, card.id)}
-      className="btn-ghost"
     >
-      <Icon>
-        {/* chevrons-in — the card condenses to a one-line stub */}
-        <path d="m7 20 5-5 5 5" />
-        <path d="m7 4 5 5 5-5" />
-      </Icon>
-      compress
-    </button>
+      {/* chevrons-in — the card condenses to its title */}
+      <path d="m7 20 5-5 5 5" />
+      <path d="m7 4 5 5 5-5" />
+    </OpButton>
   ) : null;
 
   const expandChevron = (
@@ -272,7 +348,7 @@ function Card({
     <div
       className={`group border ${
         isCompressed
-          ? "rounded-lg border-dashed border-structure bg-transparent opacity-70"
+          ? "rounded-lg border-dashed border-structure bg-transparent"
           : isPinned
             ? "rounded-lg border-structure-strong border-l-2 border-l-pin-amber bg-white shadow-sm"
             : "rounded-lg border-structure-strong bg-white shadow-sm"
@@ -283,17 +359,34 @@ function Card({
         transition: `max-height 400ms ${EASE}, opacity 400ms ${EASE}, box-shadow 300ms ease`,
       }}
     >
-      {isCompressed ? (
-        /* Compressed (§13.2): a one-line stub — reduced, still legible. */
+      {past ? (
+        /* No ops and no counts: what is sampled from an item has changed
+           since, and sizes were never logged. */
+        <div className="px-3.5 py-2.5">
+          <div className="flex items-start gap-1.5" title={card.title}>
+            {pinMark && <span className="pt-1">{pinMark}</span>}
+            <span
+              className={`line-clamp-2 min-w-0 flex-1 font-corpus text-[15px] leading-snug ${
+                isCompressed ? "text-ink-muted" : "text-ink"
+              }`}
+            >
+              {card.title}
+            </span>
+          </div>
+          <PastNote item={past} />
+        </div>
+      ) : isCompressed ? (
+        /* Compressed (§13.2): a stub that keeps its whole name. */
         <div className="flex items-center gap-1.5 px-3.5 py-2">
           <button
             type="button"
             onClick={onToggleExpand}
             className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-            title={expanded ? "Collapse" : "Show the passages underneath"}
+            title={titleTip}
             aria-expanded={expanded}
           >
-            <span className="min-w-0 flex-1 truncate font-corpus text-[15px] text-ink-muted">
+            {pinMark}
+            <span className="line-clamp-2 min-w-0 flex-1 font-corpus text-[15px] leading-snug text-ink-muted">
               {card.title}
             </span>
             {expandChevron}
@@ -304,20 +397,16 @@ function Card({
           </span>
         </div>
       ) : (
-        /* Hydrated / pinned (§13.2): title row + count-and-ops row. */
+        /* Hydrated (§13.2): title row + count-and-ops row. */
         <div className="px-3.5 pt-2.5 pb-2">
           <button
             type="button"
             onClick={onToggleExpand}
             className="flex w-full items-start gap-1.5 text-left"
-            title={expanded ? "Collapse" : "Show the passages underneath"}
+            title={titleTip}
             aria-expanded={expanded}
           >
-            {isPinned && (
-              <span className="shrink-0 pt-1 text-pin-amber" aria-label="Pinned">
-                <PinGlyph filled />
-              </span>
-            )}
+            {pinMark && <span className="pt-1">{pinMark}</span>}
             {/* Wrap instead of truncate — one clipped line turned every long
                 work title into "…Will and Idea (Vo". Two lines covers the
                 longest shelf titles. */}
@@ -327,12 +416,12 @@ function Card({
             <span className="pt-1">{expandChevron}</span>
           </button>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {card.passageCount > 0 && (
+            {card.linkedCount > 0 && (
               <span
                 className="font-mono text-[10px] text-ink-faint"
                 title={`≈${card.tokenCost.toLocaleString()} tokens in context`}
               >
-                {card.passageCount} passage{card.passageCount === 1 ? "" : "s"}
+                {loadedCount(card)}
               </span>
             )}
             <span className={`ml-auto ${opsClass}`}>
@@ -407,15 +496,32 @@ export function MemoryPanel({
   cards,
   budget,
   recentOps,
+  steps,
+  replayStep,
+  onReplayStep,
+  busy,
+  now,
   onOp,
   onOpenSettings,
   onOpenTimeline,
   onOpenLibrary,
   flashItemId,
+  className,
 }: MemoryPanelProps) {
-  const pct = Math.min(100, Math.round((budget.used / budget.total) * 100));
+  const pct = memoryPercent(budget);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
+
+  // A step holds states, the present cards hold the titles. Every item in the
+  // log is still in the working set, because rows are compressed, not deleted.
+  const step = replayStep === null ? null : (steps?.[replayStep] ?? null);
+  const shown: Array<{ card: WorkingMemoryCard; past: MemoryStepItem | null }> = step
+    ? step.items.flatMap((past) => {
+        const card = cards.find((c) => c.itemType === past.itemType && c.id === past.itemId);
+        return card ? [{ card, past }] : [];
+      })
+    : cards.map((card) => ({ card, past: null }));
+  const shownKeys = shown.map(({ card }) => `${card.itemType}:${card.id}`);
 
   // Track which keys were present before this render so a newly hydrated
   // card plays the unfold entrance exactly once. Uses React's sanctioned
@@ -424,36 +530,36 @@ export function MemoryPanel({
   // animation isn't cut short by re-renders.
   const [keyState, setKeyState] = useState<{ known: string; fresh: Set<string> }>(
     () => ({
-      known: cards.map((c) => `${c.itemType}:${c.id}`).sort().join("|"),
+      known: [...shownKeys].sort().join("|"),
       fresh: new Set<string>(),
     }),
   );
-  const currentKnown = cards.map((c) => `${c.itemType}:${c.id}`).sort().join("|");
+  const currentKnown = [...shownKeys].sort().join("|");
   if (currentKnown !== keyState.known) {
     const previous = new Set(keyState.known.split("|"));
     setKeyState({
       known: currentKnown,
-      fresh: new Set(
-        cards
-          .map((c) => `${c.itemType}:${c.id}`)
-          .filter((k) => !previous.has(k)),
-      ),
+      fresh: new Set(shownKeys.filter((k) => !previous.has(k))),
     });
   }
   const newKeys = keyState.fresh;
 
-  const ordered = [...cards].sort((a, b) => {
-    const rank = (c: WorkingMemoryCard) =>
-      c.state === "pinned" ? 0 : c.state === "hydrated" ? 1 : 2;
+  const ordered = [...shown].sort((a, b) => {
+    const rank = ({ card, past }: (typeof shown)[number]) => {
+      const { pinned, state } = past ?? card;
+      return pinned ? 0 : state === "hydrated" ? 1 : 2;
+    };
     return rank(a) - rank(b);
   });
 
   return (
     <aside
-      className={`relative flex w-[340px] shrink-0 flex-col border-l border-structure-strong bg-paper-recessed transition-colors ${
+      className={`relative flex-col border-structure-strong bg-paper-recessed transition-colors lg:w-[340px] lg:shrink-0 lg:border-l ${className} ${
         dragOver ? "bg-verdigris-wash" : ""
       }`}
       onDragOver={(e) => {
+        // The past takes no drops.
+        if (step) return;
         e.preventDefault();
         setDragOver(true);
       }}
@@ -461,6 +567,7 @@ export function MemoryPanel({
       onDrop={(e) => {
         e.preventDefault();
         setDragOver(false);
+        if (step) return;
         try {
           const data = JSON.parse(e.dataTransfer.getData("application/json")) as {
             itemType?: string;
@@ -477,12 +584,14 @@ export function MemoryPanel({
       <div className="px-5 pt-5 pb-4">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-semibold tracking-[0.08em] text-ink-muted uppercase">
-            Working memory
+            {step && replayStep !== null ? `Memory at question ${replayStep + 1}` : "Working memory"}
           </h2>
           <span className="flex items-center gap-1">
-            <span className="mr-1 font-mono text-[11px] font-medium text-ink-muted">
-              {pct}%
-            </span>
+            {!step && (
+              <span className="mr-1 font-mono text-[11px] font-medium text-ink-muted">
+                {pct}%
+              </span>
+            )}
             <button
               type="button"
               onClick={onOpenTimeline}
@@ -521,26 +630,47 @@ export function MemoryPanel({
             </button>
           </span>
         </div>
-        <div
-          className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-structure-strong/60"
-          title={`${budget.used.toLocaleString()} / ${budget.total.toLocaleString()} tokens`}
-        >
-          <div
-            className="h-full min-w-[3px] rounded-full bg-verdigris transition-all duration-500"
-            style={{ width: `${pct}%` }}
-          />
-        </div>
-        <p className="mt-1.5 font-mono text-[10.5px] text-ink-faint">
-          {budget.used.toLocaleString()} / {budget.total.toLocaleString()} tokens
-        </p>
+        {step ? (
+          <>
+            {/* On a narrow screen the conversation is on another surface. */}
+            <p className="mt-2 line-clamp-2 font-corpus text-[15px] leading-snug text-ink lg:hidden">
+              {step.question}
+            </p>
+            <p className="mt-2 text-[12px] leading-relaxed text-ink-muted">
+              Rebuilt from the activity log. Sizes were not recorded.
+            </p>
+          </>
+        ) : (
+          <>
+            <div
+              className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-structure-strong/60"
+              title={`${budget.used.toLocaleString()} / ${budget.total.toLocaleString()} tokens`}
+            >
+              <div
+                className="h-full min-w-[3px] rounded-full bg-verdigris transition-all duration-500"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <p className="mt-1.5 font-mono text-[10.5px] text-ink-faint">
+              {budget.used.toLocaleString()} / {budget.total.toLocaleString()} tokens
+            </p>
+          </>
+        )}
+        {steps && steps.length > 0 && !busy && (
+          <div className="mt-2.5">
+            <ReplayControls step={replayStep} stepCount={steps.length} onStep={onReplayStep} />
+          </div>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-5">
-        {ordered.length === 0 ? (
+        {ordered.length === 0 && step ? (
+          <p className="text-xs leading-relaxed text-ink-muted">Nothing was in memory.</p>
+        ) : ordered.length === 0 ? (
           <GhostCards />
         ) : (
           <div className="space-y-2.5 pb-4">
-            {ordered.map((c) => {
+            {ordered.map(({ card: c, past }) => {
               const key = `${c.itemType}:${c.id}`;
               return (
                 <Card
@@ -548,11 +678,12 @@ export function MemoryPanel({
                   card={c}
                   isNew={newKeys.has(key)}
                   flashing={flashItemId === c.id}
-                  expanded={expandedKey === key}
+                  expanded={!past && expandedKey === key}
                   onToggleExpand={() =>
                     setExpandedKey((k) => (k === key ? null : key))
                   }
                   onOp={onOp}
+                  past={past}
                 />
               );
             })}
@@ -562,9 +693,23 @@ export function MemoryPanel({
 
       <div className="border-t border-structure-strong px-5 py-4">
         <p className="mb-2 font-mono text-[10px] tracking-wide text-ink-faint uppercase">
-          Recent activity
+          {step ? "What changed" : "Recent activity"}
         </p>
-        {recentOps.length === 0 ? (
+        {step ? (
+          step.changes.length === 0 ? (
+            <p className="text-xs leading-relaxed text-ink-muted">
+              Memory did not change for this question.
+            </p>
+          ) : (
+            <ul className="max-h-44 space-y-2 overflow-y-auto">
+              {step.changes.map((change, i) => (
+                <li key={i} className="text-xs text-ink-muted">
+                  <Emphasized text={change.reason} />
+                </li>
+              ))}
+            </ul>
+          )
+        ) : recentOps.length === 0 ? (
           <p className="text-xs leading-relaxed text-ink-muted">
             No memory has moved yet.
           </p>
@@ -575,11 +720,11 @@ export function MemoryPanel({
                 key={`${op.createdAt}-${i}`}
                 className="flex items-baseline justify-between gap-3 text-xs text-ink-muted"
               >
-                <span className="truncate">
+                <span className="line-clamp-2 min-w-0" title={op.reason.replace(/\*/g, "")}>
                   <Emphasized text={op.reason} />
                 </span>
                 <span className="shrink-0 font-mono text-[10px] text-ink-faint">
-                  {formatRelativeTime(op.createdAt)}
+                  {formatRelativeTime(op.createdAt, now)}
                 </span>
               </li>
             ))}

@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: commonplace
+          POSTGRES_PASSWORD: commonplace
+          POSTGRES_DB: commonplace
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U commonplace"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      # The database tests run only against localhost.
+      DATABASE_URL: postgres://commonplace:commonplace@localhost:5432/commonplace
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The migrations expect the vector extension to be there already.
+      - name: Prepare the database
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docker/init.sql
+          pnpm db:migrate
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      # Without a database its tests are skipped, not failed. Here they must run.
+      - name: Test
+        env:
+          REPORT: ${{ runner.temp }}/vitest.json
+        run: |
+          pnpm test --reporter=default --reporter=json --outputFile.json="$REPORT"
+          node -e '
+            const { numTotalTests, numPassedTests } = require(process.env.REPORT);
+            console.log(`${numPassedTests} of ${numTotalTests} tests ran and passed.`);
+            if (!numTotalTests || numPassedTests !== numTotalTests) process.exit(1);
+          '
+
+      # Migrations run in the build only when VERCEL is set, which it is not.
+      - name: Build
+        run: pnpm build

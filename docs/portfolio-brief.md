@@ -2,6 +2,8 @@
 
 Raw material for writing portfolio-site copy about this project. Facts only,
 verified against the repo as of 2026-07-04 (12 commits) — not marketing prose.
+Tests, decision status, the second pack and compression were corrected in
+2026-12.
 
 ## One-liner
 
@@ -60,8 +62,8 @@ work — model routing lives in one config object, not scattered through code.
 
 - **Domain-pack system**: every chunking rule, prompt template, UI label, and
   starter prompt lives in a typed config object, not in application code. The
-  philosophy pack is the reference implementation; a second pack (Swift
-  Evolution proposals) exists as a schema-validating stub to prove the
+  philosophy pack is the reference implementation; a second pack (20 Swift
+  Evolution proposals) was ingested through the same pipeline to prove the
   architecture generalizes to a completely different domain without touching
   `lib/` or `components/`.
 - **Structure-aware corpus chunking**: three distinct chunking strategies —
@@ -97,8 +99,8 @@ work — model routing lives in one config object, not scattered through code.
   noting because it happened.
 - **Pure, unit-tested working-memory manager**: the hydrate/evict/pin/budget
   logic has zero LLM calls in it and is fully deterministic — given a working
-  set and a token budget, it computes the cheapest eviction plan (pinned
-  items are inviolable, staleness-weighted otherwise) and writes a
+  set and a token budget, it compresses the least useful items first until the
+  set fits (pinned items are inviolable, staleness-weighted otherwise) and writes a
   human-readable reason for every move ("Compressed *Hegel: the dialectic* —
   untouched for 12 turns"). Context assembly uses stable ordering
   specifically to get long, cacheable prompt prefixes.
@@ -148,5 +150,8 @@ caught (a reasoning model silently eating its own token budget, hidden
 reasoning leaking into visible answers, cleaned citation text never reaching
 the client). Session persistence verified across a five-day gap: conversation
 and memory state intact on reopen, compressed cards rehydrate on demand.
-38 passing unit tests. Remaining: two human decisions — the H2 progress-design
-sign-off and the final promise line (H7).
+Unit and database tests run with `pnpm test`; the database tests are skipped
+without a local database. None of the numbered decisions (H1 to H7) is open: the
+last two, the H2 progress design and the final promise line (H7), were decided
+on 2026-07-09. Later working notes in `docs/decisions.md` are still to be
+reviewed.

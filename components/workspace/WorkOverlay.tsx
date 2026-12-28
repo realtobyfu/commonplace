@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { CloseButton } from "./CloseButton";
 import { RichText } from "./RichText";
-import { displayAuthor } from "./PassageOverlay";
+import { useLayer } from "./useLayer";
+import { displayAuthor } from "@/lib/workspace/displayText";
 import { stripSummaryPreamble } from "@/lib/workspace/summaryText";
 
 /**
@@ -36,17 +38,11 @@ export function WorkOverlay({
 }) {
   const [sections, setSections] = useState<WorkSection[] | null>(null);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const layerRef = useLayer<HTMLDivElement>({ onClose, trapTab: true });
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/items/work_summary/${workId}/passages`)
+    fetch(`/api/items/work_summary/${workId}/passages?scope=all`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { items: WorkSection[] } | null) => {
         if (!cancelled) setSections(data?.items ?? []);
@@ -61,7 +57,9 @@ export function WorkOverlay({
 
   return (
     <div
-      className="fixed inset-0 z-20 flex items-center justify-center bg-ink/25 p-8"
+      className="fixed inset-0 z-20 flex items-center justify-center bg-ink/25 p-3 outline-none sm:p-8"
+      ref={layerRef}
+      tabIndex={-1}
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -71,7 +69,7 @@ export function WorkOverlay({
         className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-structure-strong bg-paper shadow-[0_8px_40px_rgba(22,25,29,0.18)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-4 border-b border-structure bg-paper-recessed/60 px-7 py-4">
+        <div className="flex items-center justify-between gap-4 border-b border-structure bg-paper-recessed/60 px-5 py-4 sm:px-7">
           <div className="min-w-0">
             <p className="truncate font-corpus text-[17px] text-ink italic">
               {title}
@@ -87,25 +85,7 @@ export function WorkOverlay({
               )}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close work"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-paper hover:text-ink"
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
+          <CloseButton label="Close work" onClick={onClose} />
         </div>
         <div className="overflow-y-auto px-4 py-3">
           {sections === null ? (

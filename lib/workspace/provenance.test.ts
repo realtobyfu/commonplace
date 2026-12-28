@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { citationsInContext, parseRouterPicks, stripProvenanceMarkers } from "./provenance";
+import {
+  citationsInContext,
+  normalizeProvenanceMarkers,
+  parseRouterPicks,
+  stripProvenanceMarkers,
+} from "./provenance";
 
 const ID_A = "11111111-2222-3333-4444-555555555555";
 const ID_B = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
@@ -86,6 +91,76 @@ describe("stripProvenanceMarkers", () => {
     const { clean, passageIds } = stripProvenanceMarkers(text);
     expect(clean).toBe("justice is clarified in the city soul. And again.");
     expect(passageIds).toEqual([]);
+  });
+});
+
+describe("normalizeProvenanceMarkers", () => {
+  const normalize = (text: string, allowed = [ID_A, ID_B]) =>
+    normalizeProvenanceMarkers(text, allowed);
+
+  it.each([
+    ["a well-formed marker", `[[p:${ID_B.toUpperCase()}]]`],
+    ["a bare id", `[[${ID_B}]]`],
+    ["a section segment", `[[p:${ID_B}]§12]`],
+    ["a section segment after a space", `[[p:${ID_B}] §12]`],
+    ["the form used in working memory", `[p:${ID_B}]`],
+    ["fullwidth brackets around an id", `【p:${ID_B}】`],
+  ])("keeps %s in one shape", (_name, marker) => {
+    expect(normalize(`Forms ground judgment ${marker}.`)).toBe(
+      `Forms ground judgment [[p:${ID_B}]].`,
+    );
+  });
+
+  it.each([
+    ["a passage that was not in memory", `[[p:${ID_A}]]`],
+    ["a short ordinal", "[[p:11]]"],
+    ["a truncated id", "[[p:6e9396b4-1c2d-4f5a-8b7c-43b]§0]"],
+    ["fullwidth brackets", "【p:30】"],
+  ])("removes %s and repairs the punctuation", (_name, marker) => {
+    expect(normalize(`The city is just ${marker} , he says ${marker}.`, [ID_B])).toBe(
+      "The city is just, he says.",
+    );
+  });
+
+  it("collapses repeats at one site and keeps repeats at different sites", () => {
+    expect(
+      normalize(`One [[p:${ID_A}]], [[p:${ID_A}]] [[p:11]], [[p:${ID_B}]]. Two [[p:${ID_A}]].`),
+    ).toBe(`One [[p:${ID_A}]] [[p:${ID_B}]]. Two [[p:${ID_A}]].`);
+  });
+
+  it("splits a marker that names several passages", () => {
+    expect(normalize(`One [[p:${ID_A}, p:${ID_B}]].`)).toBe(`One [[p:${ID_A}]] [[p:${ID_B}]].`);
+    expect(normalize(`One [[p:${ID_A}, p:${ID_B}]].`, [ID_B])).toBe(`One [[p:${ID_B}]].`);
+  });
+
+  it("leaves code and nested lists as written", () => {
+    const text = [
+      "Use `[[Int]]`, `a  b`:",
+      "```swift",
+      "func f() {",
+      "    let grid: [[Int]] = []",
+      "}",
+      "```",
+      "- one",
+      "  - two",
+    ].join("\n");
+    expect(normalize(text)).toBe(text);
+    expect(stripProvenanceMarkers(text).clean).toBe(text);
+  });
+
+  it("does not make up an id from a longer one", () => {
+    expect(normalize(`One [[p:99${ID_A}]].`)).toBe("One.");
+  });
+
+  it("drops a marker that the answer ended inside", () => {
+    expect(normalize("The soul has three parts [[p:1111")).toBe("The soul has three parts");
+  });
+
+  it("reads the same as the stripped answer once its markers are removed", () => {
+    const text = `A [[p:${ID_A}]] and [[p:19]] B [[${ID_B}]§2] ; C.\n\nD [[p:${ID_B}]]!`;
+    expect(stripProvenanceMarkers(normalize(text)).clean).toBe(
+      stripProvenanceMarkers(text).clean,
+    );
   });
 });
 

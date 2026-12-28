@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { HomeMark } from "@/components/BrandMark";
+import { displayAuthor } from "@/lib/workspace/displayText";
 import type { ShelfWork } from "@/lib/workspace/state";
 
 /**
@@ -16,6 +17,8 @@ interface ShelfProps {
   workLabel: string; // pack vocabulary — never hardcode "Work"/"Proposal" here
   /** Click an ingested work → open its section reader (WorkOverlay). */
   onOpenWork: (work: ShelfWork) => void;
+  /** Layout classes: on a narrow screen one surface shows at a time. */
+  className: string;
 }
 
 function statusWord(status: string): string {
@@ -72,7 +75,7 @@ function StatusDot({ status }: { status: string }) {
   );
 }
 
-export function Shelf({ works, workLabel, onOpenWork }: ShelfProps) {
+export function Shelf({ works, workLabel, onOpenWork, className }: ShelfProps) {
   const [collapsed, setCollapsed] = useState(false);
 
   const byAuthor = new Map<string, ShelfWork[]>();
@@ -80,24 +83,28 @@ export function Shelf({ works, workLabel, onOpenWork }: ShelfProps) {
     byAuthor.set(w.author, [...(byAuthor.get(w.author) ?? []), w]);
   }
 
-  if (collapsed) {
-    return (
-      <aside className="flex w-10 shrink-0 flex-col items-center gap-1 border-r border-structure-strong bg-paper-recessed py-3">
-        <HomeMark collapsed />
-        <button
-          type="button"
-          onClick={() => setCollapsed(false)}
-          aria-label="Expand shelf"
-          className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-paper hover:text-ink"
-        >
-          <Chevron direction="right" />
-        </button>
-      </aside>
-    );
-  }
-
+  // Collapsing makes room beside the conversation. On a narrow screen the
+  // shelf is alone, so there the rail never replaces it.
   return (
-    <aside className="flex w-[260px] shrink-0 flex-col border-r border-structure-strong bg-paper-recessed">
+    <>
+      {collapsed && (
+        <aside className="hidden w-10 shrink-0 flex-col items-center gap-1 border-r border-structure-strong bg-paper-recessed py-3 lg:flex">
+          <HomeMark collapsed />
+          <button
+            type="button"
+            onClick={() => setCollapsed(false)}
+            aria-label="Expand shelf"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-paper hover:text-ink"
+          >
+            <Chevron direction="right" />
+          </button>
+        </aside>
+      )}
+      <aside
+        className={`flex-col border-structure-strong bg-paper-recessed lg:w-[260px] lg:shrink-0 lg:border-r ${className} ${
+          collapsed ? "lg:hidden" : "lg:flex"
+        }`}
+      >
       <HomeMark />
       <div className="flex items-center justify-between px-5 pt-3 pb-3">
         <h2 className="text-xs font-semibold tracking-[0.08em] text-ink-muted uppercase">
@@ -107,7 +114,7 @@ export function Shelf({ works, workLabel, onOpenWork }: ShelfProps) {
           type="button"
           onClick={() => setCollapsed(true)}
           aria-label="Collapse shelf"
-          className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-paper hover:text-ink"
+          className="hidden h-7 w-7 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-paper hover:text-ink lg:flex"
         >
           <Chevron direction="left" />
         </button>
@@ -117,7 +124,7 @@ export function Shelf({ works, workLabel, onOpenWork }: ShelfProps) {
           {[...byAuthor.entries()].map(([author, authorWorks]) => (
             <li key={author}>
               <p className="border-b border-structure-strong pb-1 text-[11px] font-semibold tracking-[0.1em] text-ink-muted uppercase">
-                {author}
+                {displayAuthor(author)}
               </p>
               <ul className="mt-2 space-y-0.5">
                 {authorWorks.map((w) => {
@@ -200,6 +207,7 @@ export function Shelf({ works, workLabel, onOpenWork }: ShelfProps) {
           ))}
         </ul>
       </div>
-    </aside>
+      </aside>
+    </>
   );
 }

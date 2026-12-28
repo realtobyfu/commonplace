@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  importanceOf,
   manualEvict,
   manualHydrate,
   orderForContext,
@@ -148,6 +149,28 @@ describe("plan — eviction ordering", () => {
     expect(relevanceLed.ops.find((o) => o.op === "evict")?.itemId).toBe("fresh-irrelevant");
   });
 
+  it("breaks an equal score on age, then on id", () => {
+    const older = item({ itemId: "z-older", lastTouchedAtTurn: 1 });
+    const newer = item({ itemId: "a-newer", lastTouchedAtTurn: 3 });
+    const evictedFrom = (currentSet: WorkingMemoryItem[]) =>
+      plan({ currentSet, required: [], budgetTokens: 1100, currentTurn: 5, stalenessWeight: 0 })
+        .ops[0]?.itemId;
+    expect(evictedFrom([newer, older])).toBe("z-older");
+    expect(evictedFrom([older, { ...newer, lastTouchedAtTurn: 1 }])).toBe("a-newer");
+  });
+
+  it("counts a new card for more than a new work or passage", () => {
+    const types = ["card", "work_summary", "passage"] as const;
+    const { nextSet } = plan({
+      currentSet: [],
+      required: types.map((itemType) => required({ itemType })),
+      budgetTokens: 10_000,
+      currentTurn: 1,
+    });
+    expect(nextSet.map((i) => i.weight)).toEqual([2, 1, 1]);
+    expect(types.map(importanceOf)).toEqual([2, 1, 1]);
+  });
+
   it("compresses rather than drops — the item stays in the set", () => {
     const current = [item({ itemId: "stale", lastTouchedAtTurn: 1 })];
     const result = plan({
@@ -171,6 +194,39 @@ describe("plan — eviction ordering", () => {
     expect(evictReason).toContain("Hegel: the dialectic");
     expect(evictReason).toContain("12 turns");
     expect(evictReason).toContain("The Republic");
+  });
+
+  it("names what was loaded, not a required item that was already there", () => {
+    const result = plan({
+      currentSet: [
+        item({ itemId: "stale", title: "Stale", lastTouchedAtTurn: 1 }),
+        item({ itemId: "held", title: "Held", lastTouchedAtTurn: 3 }),
+      ],
+      required: [
+        required({ itemId: "held", title: "Held" }),
+        required({ itemId: "fresh", title: "Fresh" }),
+      ],
+      budgetTokens: 2100,
+      currentTurn: 4,
+    });
+    expect(result.ops.find((o) => o.op === "evict")?.reason).toBe(
+      "Compressed *Stale* — untouched for 3 turns — needed room for *Fresh*.",
+    );
+  });
+
+  it("says that the budget was the reason when nothing was loaded", () => {
+    const result = plan({
+      currentSet: [
+        item({ itemId: "stale", title: "Stale", lastTouchedAtTurn: 1 }),
+        item({ itemId: "held", title: "Held", lastTouchedAtTurn: 3 }),
+      ],
+      required: [required({ itemId: "held", title: "Held" })],
+      budgetTokens: 1100,
+      currentTurn: 4,
+    });
+    expect(result.ops.map((o) => o.reason)).toEqual([
+      "Compressed *Stale* — untouched for 3 turns — to fit the budget.",
+    ]);
   });
 });
 
@@ -264,6 +320,25 @@ describe("manualHydrate", () => {
     expect(wanted?.state).toBe("hydrated");
     expect(result.ops.some((o) => o.op === "hydrate" && o.itemId === "wanted")).toBe(true);
     expect(result.ops.some((o) => o.op === "evict" && o.itemId === "stale")).toBe(true);
+  });
+
+  it("names the target as the cause only if it was not in memory whole", () => {
+    const reasonWhen = (state: WorkingMemoryItem["state"]) =>
+      manualHydrate({
+        currentSet: [
+          item({ itemId: "stale", title: "Stale", lastTouchedAtTurn: 1 }),
+          item({ itemId: "wanted", title: "Wanted", state, lastTouchedAtTurn: 3 }),
+        ],
+        target: required({ itemId: "wanted", title: "Wanted" }),
+        budgetTokens: 1100,
+        currentTurn: 4,
+      }).ops.find((o) => o.op === "evict")?.reason;
+    expect(reasonWhen("hydrated")).toBe(
+      "Compressed *Stale* — untouched for 3 turns — to fit the budget.",
+    );
+    expect(reasonWhen("compressed")).toBe(
+      "Compressed *Stale* — untouched for 3 turns — needed room for *Wanted*.",
+    );
   });
 
   it("never evicts the item being hydrated itself", () => {

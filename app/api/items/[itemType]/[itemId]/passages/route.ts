@@ -1,18 +1,22 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
-import { cardPassagesFor, workSummaries } from "@/lib/workspace/memoryStore";
+import { rejectBadId } from "@/lib/validation";
+import { allWorkSummaries, cardPassagesFor, workSummaries } from "@/lib/workspace/memoryStore";
 
 /**
  * Drill-down data (§13.2: card → underlying passages → exact text). Returns
  * what the item actually contributes to context: a card's top passages, a
- * work-summary item's passage summaries, or the passage itself.
+ * work-summary item's passage summaries, or the passage itself. For a work,
+ * ?scope=all returns every section summary instead (its table of contents).
  */
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ itemType: string; itemId: string }> },
 ) {
   const { itemType, itemId } = await params;
+  const badId = rejectBadId("item", itemId);
+  if (badId) return badId;
 
   if (itemType === "card") {
     const passages = await cardPassagesFor(itemId);
@@ -33,7 +37,8 @@ export async function GET(
       where: eq(schema.works.id, itemId),
     });
     if (!work) return NextResponse.json({ error: "Unknown work" }, { status: 404 });
-    const summaries = await workSummaries(itemId);
+    const wholeWork = new URL(request.url).searchParams.get("scope") === "all";
+    const summaries = await (wholeWork ? allWorkSummaries : workSummaries)(itemId);
     return NextResponse.json({
       items: summaries.map((s) => ({
         passageId: s.passageId,

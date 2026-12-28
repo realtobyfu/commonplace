@@ -1,7 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { MAX_QUESTION_CHARS } from "@/lib/limits";
+import { displayAuthor } from "@/lib/workspace/displayText";
+import { describeStep, type MemoryStep } from "@/lib/workspace/memoryReplay";
+import { stripProvenanceMarkers } from "@/lib/workspace/provenance";
 import { stripSummaryPreamble } from "@/lib/workspace/summaryText";
+import type { QuoteCheck } from "@/lib/workspace/quotes";
+import { QuoteChecks } from "./QuoteChecks";
 import { RichText } from "./RichText";
 
 /**
@@ -24,6 +30,8 @@ export interface ChatMessage {
   content: string;
   provenance: ProvenanceChipData[];
   streaming: boolean;
+  /** The turn ended without a finished answer; `content` is what arrived. */
+  failure?: { notice: string; question: string; userMsgId: string };
 }
 
 export interface StarterPrompt {
@@ -36,23 +44,53 @@ export interface PendingInterrupt {
   text: string;
   userMsgId: string;
   idempotencyKey: string;
+  /** Number of the interrupt frame; the approved turn continues after it. */
+  sequence: number;
   label: string;
   itemCount: number;
   incomingTokens: number;
+}
+
+/** A question to bring to the top. */
+export interface ScrollTarget {
+  messageId: string;
+  /** The page opens there, so there is nothing to scroll from. */
+  instant?: boolean;
 }
 
 interface ConversationProps {
   promiseLine: string;
   starterPrompts: StarterPrompt[];
   messages: ChatMessage[];
+  /** Quotation checks by message id. Missing until, or unless, they load. */
+  quotes: Record<string, QuoteCheck[]>;
   ingestionDone: boolean;
   statusLine: string | null;
   busy: boolean;
   onSend: (text: string) => void;
+  onRetry: (failed: ChatMessage) => void;
   pendingInterrupt: PendingInterrupt | null;
   onApproveInterrupt: () => void;
   onCancelInterrupt: () => void;
   onChipClick: (passageId: string) => void;
+  /** Memory at each question, and which step belongs to which message. */
+  memorySteps: MemoryStep[] | null;
+  stepByMessage: Map<string, number>;
+  replayStep: number | null;
+  onShowStep: (step: number) => void;
+  scrollTarget: ScrollTarget | null;
+  /** Layout classes: on a narrow screen one surface shows at a time. */
+  className: string;
+}
+
+/** This close to the end counts as being there. */
+const NEAR_END_PX = 120;
+
+/** A scroll that the page started has ended after this long without an event. */
+const JUMP_SETTLE_MS = 150;
+
+function scrollBehavior(): ScrollBehavior {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 }
 
 const BEHAVIOR_LABEL: Record<string, string> = {
@@ -178,11 +216,12 @@ function CitationChip({
       >
         {inline ? "§" : label}
       </button>
+      {/* Too wide for a small screen, where a tap opens the passage anyway. */}
       {open && (
-        <span className="absolute bottom-full left-0 z-30 mb-2 block w-80 max-w-sm rounded-lg border border-structure-strong bg-white p-3 text-left shadow-lg">
+        <span className="absolute bottom-full left-0 z-30 mb-2 hidden w-80 lg:block max-w-sm rounded-lg border border-structure-strong bg-white p-3 text-left shadow-lg">
           <span className="block font-mono text-[10px] text-ink-faint">
             {preview
-              ? `${preview.author} · ${preview.workTitle} §${preview.ordinal}`
+              ? `${displayAuthor(preview.author)} · ${preview.workTitle} §${preview.ordinal}`
               : preview === null
                 ? "passage unavailable"
                 : "fetching passage…"}
@@ -203,9 +242,8 @@ function CitationChip({
   );
 }
 
-/** End-of-message source row (§13.3) — the authoritative citation display:
- *  the `done` frame strips inline markers server-side, so these chips are
- *  what survives after streaming settles. */
+/** End-of-message source row (§13.3): every passage the answer cites, by name.
+ *  The same citations also stay inline as § chips. */
 function ProvenanceChips({
   chips,
   onChipClick,
@@ -228,18 +266,61 @@ function ProvenanceChips({
   );
 }
 
+/** What a question did to memory; opens the panel at that question. */
+function StepButton({
+  steps,
+  index,
+  selected,
+  disabled,
+  onShow,
+}: {
+  steps: MemoryStep[] | null;
+  index: number | undefined;
+  selected: number | null;
+  disabled: boolean;
+  onShow: (step: number) => void;
+}) {
+  const step = index === undefined ? undefined : steps?.[index];
+  if (index === undefined || !step) return null;
+  const isSelected = selected === index;
+  return (
+    <button
+      type="button"
+      onClick={() => onShow(index)}
+      disabled={disabled}
+      aria-pressed={isSelected}
+      title="See memory at this question"
+      className={`btn-ghost mt-1.5 h-7 disabled:pointer-events-none ${
+        isSelected
+          ? "border-structure-strong bg-paper-recessed text-ink"
+          : "underline decoration-structure-strong underline-offset-4"
+      }`}
+    >
+      {describeStep(step)}
+    </button>
+  );
+}
+
 export function Conversation({
   promiseLine,
   starterPrompts,
   messages,
+  quotes,
   ingestionDone,
   statusLine,
   busy,
   onSend,
+  onRetry,
   pendingInterrupt,
   onApproveInterrupt,
   onCancelInterrupt,
   onChipClick,
+  memorySteps,
+  stepByMessage,
+  replayStep,
+  onShowStep,
+  scrollTarget,
+  className,
 }: ConversationProps) {
   const [draft, setDraft] = useState("");
   // Keep the empty state compact while still letting the generated prompt set
@@ -249,6 +330,16 @@ export function Conversation({
     starterPrompts.slice(0, 3),
   );
   const scrollRef = useRef<HTMLDivElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  const lastScrollTop = useRef(0);
+  // A conversation opens at its first question. The view follows new text only
+  // once the reader asks something, and stops when they scroll up.
+  const following = useRef(false);
+  const [endInView, setEndInView] = useState(true);
+  // While the page scrolls to a question by itself, reaching the end does not
+  // mean that the reader wants to follow.
+  const jumpEnd = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reachedTarget = useRef<ConversationProps["scrollTarget"]>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -265,27 +356,93 @@ export function Conversation({
   }, [starterPrompts]);
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
-  }, [messages, pendingInterrupt]);
+    if (following.current) {
+      scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
+    }
+  }, [messages, pendingInterrupt, quotes]);
+
+  const hasMessages = messages.length > 0;
+  useEffect(() => {
+    if (!endRef.current) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setEndInView(entry?.isIntersecting ?? true),
+      { root: scrollRef.current, rootMargin: `0px 0px ${NEAR_END_PX}px 0px` },
+    );
+    observer.observe(endRef.current);
+    return () => observer.disconnect();
+  }, [hasMessages]);
+
+  const holdJump = () => {
+    if (jumpEnd.current) clearTimeout(jumpEnd.current);
+    jumpEnd.current = setTimeout(() => (jumpEnd.current = null), JUMP_SETTLE_MS);
+  };
+
+  useEffect(() => {
+    const box = scrollRef.current;
+    // On a narrow screen this surface can be hidden. Then the jump waits until
+    // it is shown, which changes className.
+    if (!box?.offsetParent || !scrollTarget || reachedTarget.current === scrollTarget) return;
+    reachedTarget.current = scrollTarget;
+    following.current = false;
+    holdJump();
+    box
+      .querySelector(`[data-message="${CSS.escape(scrollTarget.messageId)}"]`)
+      ?.scrollIntoView({
+        block: "start",
+        behavior: scrollTarget.instant ? "auto" : scrollBehavior(),
+      });
+  }, [scrollTarget, className]);
+
+  const onScroll = () => {
+    const box = scrollRef.current;
+    if (!box) return;
+    if (jumpEnd.current) {
+      holdJump();
+      lastScrollTop.current = box.scrollTop;
+      return;
+    }
+    const toEnd = box.scrollHeight - box.clientHeight - box.scrollTop;
+    // Direction matters: text that arrives also moves the end further away,
+    // and that must not count as the reader leaving it.
+    if (box.scrollTop < lastScrollTop.current && toEnd > 1) following.current = false;
+    else if (toEnd <= NEAR_END_PX) following.current = true;
+    lastScrollTop.current = box.scrollTop;
+  };
+
+  const goToEnd = () => {
+    endRef.current?.scrollIntoView({ block: "end", behavior: scrollBehavior() });
+  };
+
+  const ask = (text: string) => {
+    following.current = true;
+    onSend(text);
+  };
+
+  const questions = messages.filter((m) => m.role === "user");
 
   const canSend = ingestionDone && !busy;
   const submit = () => {
     const text = draft.trim();
     if (!text || !canSend) return;
-    onSend(text);
+    ask(text);
     setDraft("");
   };
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col bg-paper">
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-10 py-12">
+    <main className={`relative min-h-0 min-w-0 flex-1 flex-col bg-paper ${className}`}>
+      {questions[0] && <h1 className="sr-only">{questions[0].content}</h1>}
+      <div
+        ref={scrollRef}
+        onScroll={onScroll}
+        className="flex-1 overflow-y-auto px-5 py-8 sm:px-10 sm:py-12"
+      >
         {messages.length === 0 ? (
           <div className="flex min-h-full min-w-0 justify-center">
             <div className="flex min-h-full min-w-0 max-w-xl flex-1 flex-col items-center pt-10 text-center sm:pt-14">
               <div className="mx-auto mb-6 h-px w-10 bg-structure-strong" />
-              <p className="shrink-0 font-corpus text-[2.25rem] leading-[1.25] text-ink">
+              <h1 className="shrink-0 font-corpus text-[1.75rem] leading-[1.25] font-normal text-ink sm:text-[2.25rem]">
                 {promiseLine}
-              </p>
+              </h1>
               <div className="mx-auto mt-6 h-px w-10 bg-structure-strong" />
 
               <div className="mt-10 min-h-0 w-full flex-1 overflow-y-auto pb-8 text-left sm:mt-12">
@@ -307,7 +464,7 @@ export function Conversation({
                     <button
                       key={i}
                       type="button"
-                      onClick={() => canSend && onSend(p.prompt)}
+                      onClick={() => canSend && ask(p.prompt)}
                       className="mb-4 block w-full rounded-lg border border-structure-strong bg-white px-4 py-3.5 text-left shadow-[0_1px_0_0_rgba(31,35,40,0.03)] transition-all hover:border-ink-faint hover:shadow-sm last:mb-0"
                     >
                       <RichText
@@ -325,15 +482,28 @@ export function Conversation({
           </div>
         ) : (
           <div className="mx-auto max-w-2xl space-y-9">
-            {messages.map((m) =>
+            {messages.map((m, i) =>
               m.role === "user" ? (
                 // The contained right-aligned block marks the speaker on its
                 // own — no "You" label needed. User text is verbatim, never
                 // markdown.
-                <div key={m.id} className="flex justify-end">
+                <div
+                  key={m.id}
+                  data-message={m.id}
+                  className="flex scroll-mt-8 flex-col items-end sm:scroll-mt-12"
+                >
                   <div className="max-w-[85%] rounded-xl bg-paper-recessed px-4 py-2.5 font-corpus text-[15.5px] leading-relaxed whitespace-pre-wrap text-ink">
                     {m.content}
                   </div>
+                  {!messages[i + 1]?.streaming && (
+                    <StepButton
+                      steps={memorySteps}
+                      index={stepByMessage.get(m.id)}
+                      selected={replayStep}
+                      disabled={busy}
+                      onShow={onShowStep}
+                    />
+                  )}
                 </div>
               ) : (
                 <div key={m.id}>
@@ -345,10 +515,9 @@ export function Conversation({
                       …
                     </p>
                   ) : (
-                    // Inline chips are best-effort: markers only exist in raw
-                    // stream deltas — the `done` frame swaps in server-cleaned
-                    // text, after which ProvenanceChips below is the source
-                    // display.
+                    // While streaming, a marker may name a passage that was not
+                    // in memory. The `done` frame swaps in checked text that
+                    // keeps only the citations the server could confirm.
                     <RichText
                       text={m.content}
                       renderCitation={(passageId) => (
@@ -365,14 +534,52 @@ export function Conversation({
                     chips={m.provenance}
                     onChipClick={onChipClick}
                   />
+                  {!m.streaming && !m.failure && m.content.trim() !== "" && (
+                    <>
+                      {/* The oldest answers cite inline without stored sources. */}
+                      {m.provenance.length === 0 &&
+                        stripProvenanceMarkers(m.content).passageIds.length === 0 && (
+                          <p className="mt-3 text-[12px] text-ink-faint">No passages cited.</p>
+                        )}
+                      <QuoteChecks checks={quotes[m.id] ?? []} onOpenPassage={onChipClick} />
+                    </>
+                  )}
+                  {m.failure && (
+                    <div className="mt-3 text-[14px] text-ink-muted" role="alert">
+                      <p>{m.failure.notice}</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          following.current = true;
+                          onRetry(m);
+                        }}
+                        disabled={busy}
+                        className="btn-secondary mt-2.5 disabled:cursor-not-allowed"
+                      >
+                        Try again
+                      </button>
+                    </div>
+                  )}
                 </div>
               ),
             )}
+            <div ref={endRef} aria-hidden="true" />
           </div>
         )}
       </div>
 
-      <div className="border-t border-structure-strong px-10 py-5">
+      <div className="relative border-t border-structure-strong px-5 py-4 sm:px-10 sm:py-5">
+        {questions.length > 1 && !endInView && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-full flex justify-center pb-3">
+            <button
+              type="button"
+              onClick={goToEnd}
+              className="pointer-events-auto rounded-full border border-structure-strong bg-paper px-3 py-1.5 text-[12px] font-medium text-ink-muted transition-colors hover:text-ink"
+            >
+              Latest answer
+            </button>
+          </div>
+        )}
         <div className="mx-auto max-w-2xl">
           {pendingInterrupt && (
             <div className="mb-3 rounded-lg border border-verdigris/40 bg-verdigris-wash px-4 py-3">
@@ -393,7 +600,10 @@ export function Conversation({
               <div className="mt-2.5 flex gap-2">
                 <button
                   type="button"
-                  onClick={onApproveInterrupt}
+                  onClick={() => {
+                    following.current = true;
+                    onApproveInterrupt();
+                  }}
                   className="btn-primary"
                 >
                   Bring it in
@@ -427,13 +637,14 @@ export function Conversation({
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && submit()}
+              maxLength={MAX_QUESTION_CHARS}
               disabled={!ingestionDone}
               placeholder={
                 ingestionDone
                   ? "Ask across the shelf…"
                   : "The shelf is still filling — hang tight."
               }
-              className="flex-1 bg-transparent font-corpus text-[15px] text-ink outline-none placeholder:text-ink-faint disabled:cursor-not-allowed"
+              className="min-w-0 flex-1 bg-transparent font-corpus text-[15px] text-ink outline-none placeholder:text-ink-faint disabled:cursor-not-allowed"
             />
             <button
               type="button"
@@ -459,6 +670,6 @@ export function Conversation({
           </div>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

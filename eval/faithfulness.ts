@@ -33,6 +33,7 @@ try {
 import { and, desc, eq } from "drizzle-orm";
 import { db, schema } from "../lib/db";
 import { chat } from "../lib/llm";
+import { stripProvenanceMarkers } from "../lib/workspace/provenance";
 
 interface Verdict {
   claim: string;
@@ -122,7 +123,9 @@ async function main() {
       .innerJoin(schema.works, eq(schema.works.id, schema.passages.workId))
       .where(eq(schema.messageContextPassages.messageId, msg.id));
 
-    const verdicts = await judgeMessage(msg.content, context);
+    // Judge the prose alone: citation markers are not claims.
+    const answer = stripProvenanceMarkers(msg.content).clean;
+    const verdicts = await judgeMessage(answer, context);
     const n = verdicts.length;
     const s = verdicts.filter((v) => v.supported).length;
     totalClaims += n;
@@ -146,7 +149,7 @@ async function main() {
     const tag = hasCitations ? `${citedPassageIds.size}📎` : "0📎";
     const rate = n > 0 ? `${s}/${n}` : "—";
     rows.push(
-      `  ${tag.padStart(4)}  grounded ${rate.padStart(5)}  ${msg.content.replace(/\s+/g, " ").slice(0, 58)}`,
+      `  ${tag.padStart(4)}  grounded ${rate.padStart(5)}  ${answer.replace(/\s+/g, " ").slice(0, 58)}`,
     );
   }
 

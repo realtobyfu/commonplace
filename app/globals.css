@@ -17,7 +17,7 @@
   /* Text hierarchy — solid tones instead of low-alpha ink, so secondary
      text stays legible on both paper tones (restraint ≠ low contrast). */
   --color-ink-muted: #494f57; /* secondary text: labels, op reasons */
-  --color-ink-faint: #70767e; /* tertiary text: timestamps, counts */
+  --color-ink-faint: #5f656c; /* tertiary text: timestamps, counts */
 }
 
 /* Font tokens must live in an `inline` theme: they reference next/font

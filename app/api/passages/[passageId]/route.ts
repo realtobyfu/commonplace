@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
+import { rejectBadId } from "@/lib/validation";
 
 /**
  * One passage with its source metadata and any concept cards built on it —
@@ -12,6 +13,8 @@ export async function GET(
   { params }: { params: Promise<{ passageId: string }> },
 ) {
   const { passageId } = await params;
+  const badId = rejectBadId("passage", passageId);
+  if (badId) return badId;
   const rows = await db
     .select({
       passageId: schema.passages.id,

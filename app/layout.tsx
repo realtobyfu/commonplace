@@ -17,10 +17,18 @@ const jetbrainsMono = JetBrains_Mono({
   variable: "--font-jetbrains-mono",
 });
 
+/** Where the app is hosted. Link previews need absolute addresses. */
+const SITE_URL = "https://commonplace-swart.vercel.app";
+
+// Next.js fills a preview's title and description from the page's own, and its
+// picture from opengraph-image.png beside this file.
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
   title: "Commonplace",
   description:
-    "A commonplace book that reads for you — a long-context memory workspace.",
+    "Watch what a model holds in memory while it answers from 1.75 million words of philosophy, and what it lets go.",
+  openGraph: { type: "website", siteName: "Commonplace" },
+  twitter: { card: "summary_large_image" },
 };
 
 export default function RootLayout({
