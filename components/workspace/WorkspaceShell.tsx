@@ -80,6 +80,9 @@ export function WorkspaceShell({ state, workLabel, startStep }: WorkspaceShellPr
   const [flashItemId, setFlashItemId] = useState<string | null>(null);
   const [openPassage, setOpenPassage] = useState<PassageDetail | null>(null);
   const [openWork, setOpenWork] = useState<ShelfWork | null>(null);
+  // Counts requests for a passage. One that arrives late, after another was asked
+  // for or the layer it was asked from has closed, must not open.
+  const passageRequest = useRef(0);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const refreshState = useCallback(async () => {
@@ -260,9 +263,11 @@ export function WorkspaceShell({ state, workLabel, startStep }: WorkspaceShellPr
    */
   const openChip = useCallback(
     async (passageId: string) => {
+      const request = ++passageRequest.current;
       const res = await fetch(`/api/passages/${passageId}`).catch(() => null);
       if (!res?.ok) return;
       const detail = (await res.json()) as PassageDetail;
+      if (request !== passageRequest.current) return;
       setOpenPassage(detail);
       const inMemory = workingSet.find(
         (i) =>
@@ -418,7 +423,10 @@ export function WorkspaceShell({ state, workLabel, startStep }: WorkspaceShellPr
           <ConceptLibrary
             workspaceId={state.workspace.id}
             workingSet={workingSet}
-            onClose={() => closeDrawer("library")}
+            onClose={() => {
+              passageRequest.current++;
+              closeDrawer("library");
+            }}
             onOp={memoryOp}
             onOpenPassage={openChip}
           />
@@ -448,7 +456,10 @@ export function WorkspaceShell({ state, workLabel, startStep }: WorkspaceShellPr
           workId={openWork.id}
           title={openWork.title}
           author={openWork.author}
-          onClose={() => setOpenWork(null)}
+          onClose={() => {
+            passageRequest.current++;
+            setOpenWork(null);
+          }}
           onOpenPassage={openChip}
         />
       )}
